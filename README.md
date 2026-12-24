@@ -37,6 +37,7 @@ Both sticks have the same name, VID:PID (044f:b10a) and no serial number, so the
 python3 -m duostick --list-devices     # shows both sticks, their ports and which side the config gives them
 python3 -m duostick --identify         # press a button on one stick; it says which one it is
 ```
+While the service is running it holds the sticks exclusively, so `--identify` stops the service, listens (30 s by default, change with `--identify-timeout SECONDS`), then restarts it.
 
 To swap, set `swap_sides: true` in `~/.config/duostick/config.yaml`, then `systemctl --user restart duostick`. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
 
@@ -97,6 +98,7 @@ The service waits until both sticks are present, then creates the virtual device
 - **`Permission denied` on /dev/uinput**: the udev rule gives the logged-in seat user access (`uaccess`). Log out and in after installing, or check `getfacl /dev/uinput`. Alternative: `sudo usermod -aG input $USER` plus a rule giving group `input` access to uinput, then log in again.
 - **`python3-evdev is not installed`**: `sudo apt install python3-evdev`.
 - **Service says "waiting for stick(s)"**: run `--list-devices`; the `phys` of a stick probably changed (different USB port). Fix `sticks:` in the config.
+- **`--identify` prints "Press a button" and nothing happens**: the running service grabs the sticks so nothing else can read them. Current versions stop and restart the service automatically. If it still times out, check `pgrep -af duostick` for a hand-started instance and stop it, and compare the listed devices with `--list-devices`.
 - **Left and right are swapped**: `swap_sides: true`.
 - **Game does not show the device**: start the service before the game; for Proton, restart the game (or `wineserver -k`).
 - **Two extra "T.16000M" devices in game**: hidraw note above.
