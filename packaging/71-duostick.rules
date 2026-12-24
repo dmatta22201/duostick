@@ -1,0 +1,12 @@
+# Duostick udev rules. Installed to /etc/udev/rules.d/71-duostick.rules by install.sh.
+
+# Let the logged-in user create virtual devices (uaccess = ACL for the active seat).
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+
+# Thrustmaster T.16000M event nodes: user access, and start the user service on plug-in.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_VENDOR_ID}=="044f", ENV{ID_MODEL_ID}=="b10a", TAG+="uaccess", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}="duostick.service"
+
+# Hide the raw sticks' hidraw nodes from games (Wine/Proton can use hidraw and would
+# list the two physical sticks next to the virtual one). Duostick only uses evdev.
+# Delete this rule if you need the raw hidraw access (e.g. firmware tools).
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="044f", ATTRS{idProduct}=="b10a", TAG-="uaccess", MODE="0600", OWNER="root", GROUP="root"
