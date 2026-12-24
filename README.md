@@ -39,7 +39,7 @@ python3 -m duostick --identify         # press a button on one stick; it says wh
 ```
 While the service is running it holds the sticks exclusively, so `--identify` stops the service, listens (30 s by default, change with `--identify-timeout SECONDS`), then restarts it.
 
-To swap, set `swap_sides: true` in `~/.config/duostick/config.yaml`, then `systemctl --user restart duostick`. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
+If the sides are reversed, run `python3 -m duostick --swap-sides`. It exchanges the left and right ports in your config (keeping comments and layout, saving the original as `config.yaml.bak`), prints the before and after, and restarts the service if it is running. `--identify` can also set the sides: after you press a button it says which side that stick has now and asks `Is this the LEFT or RIGHT stick? [l/r/Enter=keep]`. The other stick gets the other side. When stdin is not a terminal it only reports and changes nothing. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
 
 (Run these as `PYTHONPATH=~/.local/share/duostick python3 -m duostick ...` after install, or from the project directory.)
 
@@ -82,12 +82,13 @@ Edit `~/.config/duostick/config.yaml` (commented example: `config/duostick.yaml`
 python3 -m duostick                 run the merger (what the service does)
 python3 -m duostick --list-devices  list input devices, ports, config matches
 python3 -m duostick --dry-run       print the virtual layout and exit
-python3 -m duostick --identify      press a button to identify a stick
+python3 -m duostick --identify      press a button to identify a stick, then assign it left/right
+python3 -m duostick --swap-sides    swap left/right ports in the config and restart the service
 python3 -m duostick --no-grab -v    run without grabbing, with debug logging
 python3 -m duostick -c FILE         use another config file
 ```
 
-Mapping unit tests: `python3 -m unittest discover -s tests`.
+Unit tests: `python3 -m unittest discover -s tests`.
 
 ## Hot-plug
 
@@ -99,7 +100,7 @@ The service waits until both sticks are present, then creates the virtual device
 - **`python3-evdev is not installed`**: `sudo apt install python3-evdev`.
 - **Service says "waiting for stick(s)"**: run `--list-devices`; the `phys` of a stick probably changed (different USB port). Fix `sticks:` in the config.
 - **`--identify` prints "Press a button" and nothing happens**: the running service grabs the sticks so nothing else can read them. Current versions stop and restart the service automatically. If it still times out, check `pgrep -af duostick` for a hand-started instance and stop it, and compare the listed devices with `--list-devices`.
-- **Left and right are swapped**: `swap_sides: true`.
+- **Left and right are swapped / sides are reversed**: run `python3 -m duostick --swap-sides`.
 - **Game does not show the device**: start the service before the game; for Proton, restart the game (or `wineserver -k`).
 - **Two extra "T.16000M" devices in game**: hidraw note above.
 - **An axis moves backwards**: `invert: true` for that axis, or invert it in the game.

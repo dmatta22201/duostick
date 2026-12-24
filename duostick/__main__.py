@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -77,7 +78,43 @@ def _service(action):
         return False
 
 
-def cmd_identify(cfg, timeout=30.0):
+def _restart_if_running():
+    if _service_active():
+        print("Restarting duostick service so the change takes effect...")
+        if not _service("restart"):
+            print("WARNING: could not restart; run: systemctl --user restart duostick")
+    else:
+        print("duostick service is not running; the change applies next time it starts.")
+def _config_path(path):
+    path = path or config.USER_CONFIG
+    if not os.path.exists(path):
+        sys.exit("No config file at %s to edit. Run ./install.sh or copy config/duostick.yaml there." % path)
+    return path
+def _print_sides(label, sides):
+    print("%s: left = %s, right = %s" % (label, sides["left"], sides["right"]))
+def cmd_swap_sides(path):
+    path = _config_path(path)
+    try:
+        old, new = config.rewrite_file(path, config.swap_stick_text)
+        before, after = config.sticks_summary(old), config.sticks_summary(new)
+    except config.ConfigError as e:
+        sys.exit("config error: %s" % e)
+    _print_sides("Before", before)
+    _print_sides("After ", after)
+    print("Config updated: %s (backup: %s.bak)" % (path, path))
+    _restart_if_running()
+def _assign(path, port_by_side):
+    """Write ``port_by_side`` ({'left': phys, 'right': phys}) into the config."""
+    values = {s: '{ phys: "%s" }' % p for s, p in port_by_side.items()}
+    try:
+        old, new = config.rewrite_file(path, lambda t: config.set_stick_values(t, values, clear_swap_flag=True))
+        before = config.sticks_summary(old)
+    except config.ConfigError as e:
+        sys.exit("config error: %s" % e)
+    _print_sides("Before", before)
+    _print_sides("After ", port_by_side)
+    print("Config updated: %s (backup: %s.bak)" % (path, path))
+def cmd_identify(cfg, timeout=30.0, path=None):
     evdev = devices.require_evdev()
     restart = False
     if _service_active():
@@ -88,7 +125,7 @@ def cmd_identify(cfg, timeout=30.0):
         restart = True
         time.sleep(0.5)
     try:
-        _identify(cfg, evdev, timeout)
+        _identify(cfg, evdev, timeout, path)
     finally:
         if restart:
             print("Restarting duostick service...")
@@ -96,7 +133,7 @@ def cmd_identify(cfg, timeout=30.0):
                 print("WARNING: could not restart; run: systemctl --user start duostick")
 
 
-def _identify(cfg, evdev, timeout):
+def _identify(cfg, evdev, timeout, path=None):
     infos = [i for i in devices.list_all() if i["is_t16000m"]]
     if not infos:
         sys.exit("No T.16000M sticks found.")
@@ -137,6 +174,29 @@ def _identify(cfg, evdev, timeout):
         print("  - another program or a duostick started by hand is grabbing the sticks (check: pgrep -af duostick)")
         print("  - the stick is not on the listed device: compare with `duostick --list-devices`")
         print("  - try again with --identify-timeout 120 to allow more time")
+        return
+    pressed = by_path[found[0]]
+    phys = pressed["phys"].split("input")[0]
+    others = sorted({i["phys"].split("input")[0] for i in infos} - {phys})
+    sides = [s for s, m in matches.items() if devices.matches(pressed, m)]
+    current = sides[0] if sides else None
+    print("\nThis stick is currently assigned as: %s" % (current.upper() if current else "neither side"))
+    if not sys.stdin.isatty():
+        print("Not a terminal: config unchanged. To reverse the sides run: duostick --swap-sides")
+        return
+    if len(others) != 1:
+        print("Cannot assign sides: expected exactly two sticks on different ports (found %d other)." % len(others))
+        return
+    try:
+        ans = input("Is this the LEFT or RIGHT stick? [l/r/Enter=keep] ").strip().lower()
+    except EOFError:
+        ans = ""
+    if ans not in ("l", "r", "left", "right"):
+        print("Config unchanged.")
+        return
+    side = "left" if ans.startswith("l") else "right"
+    other = "right" if side == "left" else "left"
+    _assign(_config_path(path), {side: phys, other: others[0]})
 
 
 def main(argv=None):
@@ -147,6 +207,7 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true", help="print the virtual device layout and exit")
     p.add_argument("--identify", action="store_true", help="press a button on a stick to see which one it is")
     p.add_argument("--identify-timeout", type=float, default=30.0, help="seconds --identify waits for a press (default 30)")
+    p.add_argument("--swap-sides", action="store_true", help="exchange the left and right stick ports in the config file and restart the service")
     p.add_argument("--no-grab", action="store_true", help="do not grab the physical sticks (debugging)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="duostick " + __version__)
@@ -154,6 +215,9 @@ def main(argv=None):
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(message)s")
+    if args.swap_sides:
+        cmd_swap_sides(args.config)
+        return
     try:
         cfg = config.load(args.config)
     except config.ConfigError as e:
@@ -164,7 +228,7 @@ def main(argv=None):
     elif args.dry_run:
         cmd_dry_run(cfg)
     elif args.identify:
-        cmd_identify(cfg, args.identify_timeout)
+        cmd_identify(cfg, args.identify_timeout, args.config)
     else:
         devices.require_evdev()
         from . import daemon

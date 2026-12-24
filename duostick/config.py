@@ -6,6 +6,8 @@ replaces the default section; unlisted virtual controls are then unmapped.
 
 import copy
 import os
+import re
+import shutil
 
 from .mapping import (AXIS_TARGETS, HAT_TARGETS, VIRTUAL_BUTTON_COUNT, MappingError,
                       SIDES, build_layout, parse_source)
@@ -166,3 +168,70 @@ def stick_matches(cfg):
     if cfg["swap_sides"]:
         return {"left": s["right"], "right": s["left"]}
     return {"left": s["left"], "right": s["right"]}
+_STICK_LINE = re.compile(r"^(?P<indent>[ \t]+)(?P<side>left|right)(?P<sep>[ \t]*:[ \t]*)(?P<val>\{.*)$")
+_SWAP_LINE = re.compile(r"^(?P<head>swap_sides[ \t]*:[ \t]*)(?P<val>true|false)(?P<tail>.*)$", re.I)
+def _stick_lines(lines):
+    """Return {side: line index} for the one-line ``left: {...}`` / ``right: {...}`` entries in ``sticks:``."""
+    found = {}
+    in_sticks = False
+    for n, line in enumerate(lines):
+        if re.match(r"^sticks[ \t]*:", line):
+            in_sticks = True
+            continue
+        if in_sticks:
+            m = _STICK_LINE.match(line)
+            if m and m.group("side") not in found:
+                found[m.group("side")] = n
+            elif line.strip() and not line.startswith((" ", "\t", "#")):
+                break
+    if set(found) != set(SIDES):
+        raise ConfigError("cannot edit sticks: expected one-line entries like  left: { phys: \"...\" }  "
+                          "under 'sticks:' for both sides; edit the file by hand")
+    return found
+def _split_value(val):
+    """Split ``{ ... }   # comment`` into (flow mapping, trailing text)."""
+    end = val.rfind("}")
+    return val[:end + 1], val[end + 1:]
+def stick_values(text):
+    """Return {'left': '{ phys: ... }', 'right': ...} as written in the file text."""
+    lines = text.split("\n")
+    idx = _stick_lines(lines)
+    return {s: _split_value(_STICK_LINE.match(lines[i]).group("val"))[0] for s, i in idx.items()}
+def set_stick_values(text, values, clear_swap_flag=False):
+    """Replace the flow-mapping of each side in ``values`` ({'left': '{ phys: "x" }', ...}).
+    Indentation, alignment and trailing comments are kept. ``clear_swap_flag`` sets swap_sides: false."""
+    lines = text.split("\n")
+    idx = _stick_lines(lines)
+    for side, val in values.items():
+        m = _STICK_LINE.match(lines[idx[side]])
+        tail = _split_value(m.group("val"))[1]
+        lines[idx[side]] = m.group("indent") + side + m.group("sep") + val + tail
+    if clear_swap_flag:
+        for n, line in enumerate(lines):
+            m = _SWAP_LINE.match(line)
+            if m:
+                lines[n] = m.group("head") + "false" + m.group("tail")
+    return "\n".join(lines)
+def swap_stick_text(text):
+    """Exchange the left and right stick entries in YAML ``text``."""
+    v = stick_values(text)
+    return set_stick_values(text, {"left": v["right"], "right": v["left"]})
+def _phys_of(value):
+    import yaml
+    d = yaml.safe_load(value) or {}
+    return d.get("phys") or d.get("uniq")
+def sticks_summary(text):
+    v = stick_values(text)
+    return {s: _phys_of(x) for s, x in v.items()}
+def rewrite_file(path, transform):
+    """Back up ``path`` to ``path``.bak, then write ``transform(text)`` atomically. Returns (old, new) text."""
+    with open(path) as f:
+        old = f.read()
+    new = transform(old)
+    shutil.copy2(path, path + ".bak")
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(new)
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
+    return old, new
