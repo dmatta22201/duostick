@@ -139,16 +139,6 @@ def _identify(cfg, evdev, timeout):
         print("  - try again with --identify-timeout 120 to allow more time")
 
 
-def main():
-        await asyncio.wait([asyncio.ensure_future(watch(p)) for p in by_path],
-                           return_when=asyncio.FIRST_COMPLETED)
-
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(prog="duostick", description=
 "Merge two Thrustmaster T.16000M joysticks into one virtual joystick.")
