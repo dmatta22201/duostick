@@ -72,6 +72,32 @@ SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
 
 This hides the real sticks from SDL, and the virtual device (product 0xd001) stays visible. Replug the sticks or reboot after changing udev rules.
 
+## X4: Foundations (Steam, native Linux build)
+
+X4 runs natively (no Proton) and reads joysticks through its bundled SDL 3.2.28 (`X4 Foundations/lib/libSDL3.so.0`). Tested against that library: it sees the virtual device as a plain joystick (not a gamepad) with 8 axes, 2 hats and 32 buttons, and it receives axis, hat and button events from it.
+
+The same library also lists the two **grabbed** physical sticks as two "Thrustmaster T.16000M" joysticks. They are silent while Duostick runs, and both have the same SDL GUID. X4 keys its joystick list (`~/.config/EgoSoft/X4/<id>/config.xml`, `<joysticks>`) by GUID, so it can end up reading a silent physical stick in place of the virtual one. When that happens the device is listed but nothing moves while binding.
+
+1. Start the Duostick service before X4.
+2. In Steam, open X4's Properties > General > Launch Options and enter:
+   ```
+   SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
+   ```
+   This hides the physical sticks (044f:b10a) from SDL. Despite the name, SDL 3.2 applies it to joysticks too. The virtual device (044f:d001) stays visible. The hint `SDL_JOYSTICK_IGNORE_DEVICES` does **not** exist in X4's SDL version, so do not use it.
+3. In Steam, open X4's Properties > Controller and disable Steam Input for the game.
+4. Start X4. Under Settings > Controls > Manage Controllers / Joysticks, only **Duostick Virtual Joystick** should be listed (your keyboard's "System Control" device may also be listed). Make sure it is enabled and assigned to a joystick slot.
+5. Before binding an axis, move both sliders to the middle. They are throttle-style axes, so at the end stop they report full deflection. Some binding screens treat an axis held at full deflection as active and stop listening. Then click the control and move the axis you want.
+
+X4 has eight joystick axis names: X, Y, Z, RX, RY, RZ, SLIDER1, SLIDER2. With the default layout they should correspond to left X, left Y, left slider, right X, right Y, left twist, right slider, right twist (SDL numbers the axes in that order; X4's naming of the last two is inferred, not tested).
+
+The steps above assume an X11 session (Ubuntu's default "Ubuntu on Xorg" or a GNOME X11 login). Under Wayland, X4's start script (`testandlaunch`) unsets `SDL_GAMECONTROLLER_IGNORE_DEVICES` unless SDL is told to use X11, and SDL 3.2 has a reported bug on Wayland where devices are listed but send no input ([libsdl-org/SDL#15227](https://github.com/libsdl-org/SDL/issues/15227)). On Wayland use:
+
+```
+SDL_VIDEODRIVER=x11 SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
+```
+
+If axes still do not register, add `-logfile x4.log` after `%command%`. X4 should then write `x4.log` to `~/.config/EgoSoft/X4/<id>/`, which may list the input devices it opened.
+
 ## Changing the mapping
 
 Edit `~/.config/duostick/config.yaml` (commented example: `config/duostick.yaml`), then `systemctl --user restart duostick`. You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `python3 -m duostick --dry-run`.
