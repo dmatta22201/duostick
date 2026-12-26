@@ -89,7 +89,7 @@ def _config_path(path):
     """File to edit: ``path`` if given, else the active profile, else the user's config.yaml."""
     path = path or config.active_path() or os.path.join(config.config_dir(), config.DEFAULT_PROFILE)
     if not os.path.exists(path):
-        sys.exit("No config file at %s to edit. Run ./install.sh or copy config/duostick.yaml there." % path)
+        sys.exit("No config file at %s to edit. Run ./install.sh or copy config/config.yaml there." % path)
     return path
 def _is_active(path):
     active = config.active_path()

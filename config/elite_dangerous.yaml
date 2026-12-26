@@ -1,0 +1,83 @@
+# Duostick configuration. Copy to ~/.config/duostick/config.yaml and edit.
+# Restart after changes:  systemctl --user restart duostick
+
+device_name: "Duostick Virtual Joystick"   # Elite Dangerous stores bindings per device name; keep it stable.
+
+# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
+# only see the merged device. Set false when debugging.
+grab: true
+
+# true = exchange the left and right assignments below.
+swap_sides: false
+
+# Which USB port is "left" and which is "right". Both sticks report the same name
+# and no serial number, so they are told apart by USB port path (evdev "phys").
+# Run `python3 -m duostick --identify` and press a button to learn a stick's phys.
+# The value is matched as a substring. Moving a stick to another port changes it.
+sticks:
+  left:  { phys: "usb-0000:0e:00.3-4.4/" }
+  right: { phys: "usb-0000:0e:00.3-4.3/" }
+
+# Virtual axis -> physical source. Sources: <left|right>.<x|y|twist|slider>
+# Options: invert (bool), deadzone (0..1, fraction of travel around centre),
+# centered (bool; default true except for sliders; deadzone only applies when centered).
+# Listing this section replaces the defaults; omitted virtual axes are unmapped.
+axes:
+  ABS_X:        { source: left.x }
+  ABS_Y:        { source: left.y }
+  ABS_Z:        { source: left.slider }
+  ABS_RZ:       { source: left.twist, deadzone: 0.05 }
+  ABS_RX:       { source: right.x }
+  ABS_RY:       { source: right.y }
+  ABS_THROTTLE: { source: right.slider }
+  ABS_RUDDER:   { source: right.twist, deadzone: 0.05 }
+
+# Virtual hat (ABS_HAT0..ABS_HAT3) -> <left|right>.hat
+# X4: Foundations treats every hat as the same D-pad. For X4, delete the
+# ABS_HAT1 line and map the right hat to buttons instead (see buttons below).
+hats:
+  ABS_HAT0: { source: left.hat }
+  ABS_HAT1: { source: right.hat }
+
+# Virtual button number (1..56, as numbered in games) -> <left|right>.btn.<1..16>
+# or a hat direction <left|right>.hat.<up|down|left|right> (pressed while the hat
+# points that way; diagonals press two). Use "null" (or delete the line) to leave
+# a button unmapped. Only listed buttons exist on the virtual device.
+buttons:
+  1: left.btn.1
+  2: left.btn.2
+  3: left.btn.3
+  4: left.btn.4
+  5: left.btn.5
+  6: left.btn.6
+  7: left.btn.7
+  8: left.btn.8
+  9: left.btn.9
+  10: left.btn.10
+  11: left.btn.11
+  12: left.btn.12
+  13: left.btn.13
+  14: left.btn.14
+  15: left.btn.15
+  16: left.btn.16
+  17: right.btn.1
+  18: right.btn.2
+  19: right.btn.3
+  20: right.btn.4
+  21: right.btn.5
+  22: right.btn.6
+  23: right.btn.7
+  24: right.btn.8
+  25: right.btn.9
+  26: right.btn.10
+  27: right.btn.11
+  28: right.btn.12
+  29: right.btn.13
+  30: right.btn.14
+  31: right.btn.15
+  32: right.btn.16
+  # Right hat as buttons 33-36 (for X4; also delete ABS_HAT1 above):
+  # 33: right.hat.up
+  # 34: right.hat.right
+  # 35: right.hat.down
+  # 36: right.hat.left

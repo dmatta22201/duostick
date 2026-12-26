@@ -164,7 +164,7 @@ duostick --status             # active profile, how it was chosen, settings, ser
 default_profile: config.yaml   # used when the service starts; bare name = in ~/.config/duostick/, or a path
 startup_profile: default       # default | last
 ```
-Example profile: `config/x4.yaml` (default mapping, right hat as buttons 33-36; see the X4 section). It is not installed automatically. Copy it: `cp config/x4.yaml ~/.config/duostick/x4.yaml`. Each profile stores its own left/right stick ports, so after copying, check `duostick --config x4 --list-devices`; if the sides are reversed, run `duostick --config x4` then `duostick --swap-sides`. For other games, copy your `config.yaml` to `elite.yaml` and edit.
+`./install.sh` copies every `.yaml` file in the project's `config/` folder (profiles and `settings.yaml`) into `~/.config/duostick/`, skipping any file that already exists there; it never overwrites. So to carry your profiles to a new machine, keep them in `config/` (e.g. `cp ~/.config/duostick/*.yaml config/` and commit). Example profile: `config/x4.yaml` (default mapping, right hat as buttons 33-36; see the X4 section). Each profile stores its own left/right stick ports, and USB port paths differ between machines, so after installing check `duostick --config x4 --list-devices`; if the sides are reversed, run `duostick --config x4` then `duostick --swap-sides`. For other games, copy your `config.yaml` to `elite.yaml` and edit.
 
 ### Which profile is used at startup
 The service (login, crash restart, stick plug-in) picks the first of these that exists and validates:
@@ -176,7 +176,7 @@ The service (login, crash restart, stick plug-in) picks the first of these that 
 With the default `startup_profile: default`, every new login starts with `config.yaml` even if you ended the last session with the X4 profile. Set `startup_profile: last` to keep the last one.
 
 ## Changing the mapping
-Edit the profile (`~/.config/duostick/config.yaml`, commented example: `config/duostick.yaml`), then `duostick --config config` (or `systemctl --user restart duostick` for the active one). You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `duostick --config NAME --dry-run`.
+Edit the profile (`~/.config/duostick/config.yaml`, commented example: `config/config.yaml`), then `duostick --config config` (or `systemctl --user restart duostick` for the active one). You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `duostick --config NAME --dry-run`.
 ## Command line
 `install.sh` installs a `duostick` launcher in `~/.local/bin` (no sudo; an existing file that it did not write is left alone). Without the installer, use `PYTHONPATH=~/.local/share/duostick python3 -m duostick ...` or run from the project directory.
 ```

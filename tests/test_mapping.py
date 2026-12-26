@@ -42,7 +42,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(set(self.layout.key_codes())), 32)
 
     def test_shipped_yaml_equals_defaults(self):
-        self.assertEqual(config.load(os.path.join(HERE, "..", "config", "duostick.yaml")), self.cfg)
+        self.assertEqual(config.load(os.path.join(HERE, "..", "config", "config.yaml")), self.cfg)
 
     def test_every_physical_control_mapped_once(self):
         for side in ("left", "right"):

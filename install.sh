@@ -68,18 +68,18 @@ mkdir -p "$APP" "$CFG" "$UNIT_DIR"
 rm -rf "$APP/duostick"
 cp -r "$SRC/duostick" "$APP/duostick"
 find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
-if [ ! -e "$CFG/config.yaml" ]; then
-    cp "$SRC/config/duostick.yaml" "$CFG/config.yaml"
-    echo "Created $CFG/config.yaml"
-else
-    echo "Keeping existing $CFG/config.yaml"
-fi
-if [ ! -e "$CFG/settings.yaml" ]; then
-    cp "$SRC/config/settings.yaml" "$CFG/settings.yaml"
-    echo "Created $CFG/settings.yaml"
-else
-    echo "Keeping existing $CFG/settings.yaml"
-fi
+# Install every profile and settings.yaml from config/ that is not already there.
+# Existing files in $CFG are never overwritten.
+for f in "$SRC"/config/*.yaml; do
+    [ -e "$f" ] || continue
+    name=$(basename "$f")
+    if [ ! -e "$CFG/$name" ]; then
+        cp "$f" "$CFG/$name"
+        echo "Created $CFG/$name"
+    else
+        echo "Keeping existing $CFG/$name"
+    fi
+done
 # `duostick` command (no sudo). Only overwrites a launcher this installer wrote.
 mkdir -p "$BIN"
 if [ -e "$LAUNCHER" ] && ! grep -q "^$MARK" "$LAUNCHER"; then

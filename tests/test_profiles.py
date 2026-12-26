@@ -7,7 +7,7 @@ from unittest import mock
 from duostick import __main__ as cli
 from duostick import config
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GOOD = open(os.path.join(ROOT, "config", "duostick.yaml")).read()
+GOOD = open(os.path.join(ROOT, "config", "config.yaml")).read()
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -84,7 +84,7 @@ class Settings(Base):
         self.assertEqual(config.load_settings()["default_profile"], "mine.yaml")
     def test_repo_files_valid(self):
         self.assertEqual(open(os.path.join(ROOT, "config", "settings.yaml")).read(), config.DEFAULT_SETTINGS_TEXT)
-        config.load(os.path.join(ROOT, "config", "duostick.yaml"))
+        config.load(os.path.join(ROOT, "config", "config.yaml"))
         x4 = config.load(os.path.join(ROOT, "config", "x4.yaml"))
         self.assertNotIn("ABS_HAT1", x4["hats"])
         self.assertEqual([x4["buttons"][n] for n in (33, 34, 35, 36)],
