@@ -4,14 +4,25 @@ Duostick merges two Thrustmaster T.16000M FCS joysticks (the Space Sim Duo) into
 
 Duostick reads both sticks with python-evdev and creates a combined device through `/dev/uinput`. Each game can have its own profile, which says which physical control (left stick twist, right hat, and so on) appears as which game axis, hat or button. Duostick holds the physical sticks exclusively, so games see only the merged device.
 
-Tested on Ubuntu 24.04.
+## Scope: what this was built and tested for
+
+Duostick was written for one specific setup, and has only been tested on it:
+
+- **Hardware:** two Thrustmaster T.16000M FCS joysticks (the Space Sim Duo pair), both connected directly by USB.
+- **System:** Ubuntu 24.04.5 with GNOME on X11, Python 3.12, Steam.
+- **Games:** Elite Dangerous (Steam, Proton) and X4: Foundations (Steam, native Linux build in the Steam Linux Runtime 3.0 container).
+
+The code recognises only the T.16000M (USB ID 044f:b10a) and expects exactly two of them. Other joysticks, a single stick, other distributions, Wayland sessions, other games and other Steam or Proton versions have not been tested; some will not work without code changes. The per-game notes in [docs/](docs/) describe what was observed on the setup above, not general guarantees.
+
+If you use Duostick with anything else, it is up to you to test and validate it for your hardware, system and games. It is provided as is, without warranty (see [LICENSE](LICENSE)).
 
 ## Installation
 
 The installer uses `sudo` for the udev rules and the `uinput` module-load file, and asks before installing packages with `apt`.
 
 ```bash
-cd ~/projects/duostick
+git clone <this repository's URL> duostick
+cd duostick
 ./install.sh
 ```
 
@@ -95,4 +106,21 @@ duostick --no-grab -v         run without hiding the physical sticks, with debug
 - [docs/elite-dangerous.md](docs/elite-dangerous.md): Elite Dangerous (Steam, Proton)
 - [docs/x4-foundations.md](docs/x4-foundations.md): X4: Foundations (Steam, native Linux)
 
-Unit tests: `python3 -m unittest discover -s tests`.
+## Contributing
+
+Contributions are welcome, especially reports and fixes for hardware, systems and games beyond the tested setup above.
+
+- **Bug reports:** open an issue with your joysticks, distribution and desktop session (X11 or Wayland), the game and how it runs (native, Proton version), what you expected, and what happened. Include the output of `duostick --status`, `duostick --dry-run` and `journalctl --user -u duostick -n 50`.
+- **A game that works:** a profile in `config/` and a short page in `docs/` describing the setup steps are welcome. Say what you tested and what you did not.
+- **Pull requests:** keep each one to a single change, follow the existing code style, and run the unit tests before submitting:
+  ```bash
+  python3 -m unittest discover -s tests
+  ```
+  Add or update tests for changes to the mapping or configuration logic. Changes that affect the physical sticks or a game cannot be covered by the unit tests, so describe how you tested them.
+- **Support for other joysticks:** the T.16000M's USB ID and controls are currently fixed in `duostick/devices.py` and `duostick/mapping.py`. Supporting other devices is a larger change; please open an issue to discuss it first.
+
+By contributing, you agree that your contributions are licensed under the MIT License.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -51,8 +51,10 @@ X4 names joystick axes X, Y, Z, RX, RY, RZ, SLIDER1, SLIDER2. These are game axe
 `tools/sdl_probe.py` uses X4's own SDL library and the hint X4 sets (`SDL_JOYSTICK_HIDAPI=0`). It prints the SDL and Steam Input environment, whether each device is treated as a gamepad, and counts the axis, hat and button events it receives. To run it with the exact environment Steam gives X4, temporarily set X4's launch options to:
 
 ```
-SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a python3 /home/dave/projects/duostick/tools/sdl_probe.py --seconds 20 > /tmp/duostick-probe.txt 2>&1; SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
+SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a python3 /path/to/duostick/tools/sdl_probe.py --seconds 20 > /tmp/duostick-probe.txt 2>&1; SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
 ```
+
+Replace `/path/to/duostick` with the absolute path of your clone.
 
 Start X4 from Steam and move every axis on both sticks for the first 20 seconds, before the game window appears. Then read `/tmp/duostick-probe.txt`:
 
