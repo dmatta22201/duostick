@@ -139,9 +139,15 @@ def cmd_activate(path):
     _restart_if_running()
 def _print_sides(label, sides):
     print("%s: left = %s, right = %s" % (label, sides["left"], sides["right"]))
+def _sticks_file(path):
+    """(file holding the stick ports, applies_to_all_profiles). settings.yaml when it has a
+    ``sticks:`` section; otherwise the profile (files written before the ports moved)."""
+    if config.settings_has_sticks():
+        return config.settings_path(), True
+    return _config_path(path), False
 def cmd_swap_sides(path):
-    path = _config_path(path)
-    restart = _is_active(path)
+    path, shared = _sticks_file(path)
+    restart = shared or _is_active(path)
     try:
         old, new = config.rewrite_file(path, config.swap_stick_text)
         before, after = config.sticks_summary(old), config.sticks_summary(new)
@@ -247,7 +253,7 @@ def _identify(cfg, evdev, timeout, path=None):
         return
     side = "left" if ans.startswith("l") else "right"
     other = "right" if side == "left" else "left"
-    _assign(_config_path(path), {side: phys, other: others[0]})
+    _assign(_sticks_file(path)[0], {side: phys, other: others[0]})
 
 
 def main(argv=None):
@@ -264,7 +270,7 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true", help="print the virtual device layout and exit")
     p.add_argument("--identify", action="store_true", help="press a button on a stick to see which one it is")
     p.add_argument("--identify-timeout", type=float, default=30.0, help="seconds --identify waits for a press (default 30)")
-    p.add_argument("--swap-sides", action="store_true", help="exchange the left and right stick ports in the profile file and restart the service")
+    p.add_argument("--swap-sides", action="store_true", help="exchange the left and right stick ports in settings.yaml (all profiles) and restart the service")
     p.add_argument("--no-grab", action="store_true", help="do not grab the physical sticks (debugging)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="duostick " + __version__)

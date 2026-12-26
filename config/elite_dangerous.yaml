@@ -1,22 +1,7 @@
 # Duostick configuration. Copy to ~/.config/duostick/config.yaml and edit.
 # Restart after changes:  systemctl --user restart duostick
 
-device_name: "Duostick Virtual Joystick"   # Elite Dangerous stores bindings per device name; keep it stable.
-
-# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
-# only see the merged device. Set false when debugging.
-grab: true
-
-# true = exchange the left and right assignments below.
-swap_sides: false
-
-# Which USB port is "left" and which is "right". Both sticks report the same name
-# and no serial number, so they are told apart by USB port path (evdev "phys").
-# Run `python3 -m duostick --identify` and press a button to learn a stick's phys.
-# The value is matched as a substring. Moving a stick to another port changes it.
-sticks:
-  left:  { phys: "usb-0000:0e:00.3-4.4/" }
-  right: { phys: "usb-0000:0e:00.3-4.3/" }
+# device_name, grab, swap_sides and the stick ports are in settings.yaml (shared by all profiles).
 
 # Virtual axis -> physical source. Sources: <left|right>.<x|y|twist|slider>
 # Options: invert (bool), deadzone (0..1, fraction of travel around centre),
@@ -76,8 +61,3 @@ buttons:
   30: right.btn.14
   31: right.btn.15
   32: right.btn.16
-  # Right hat as buttons 33-36 (for X4; also delete ABS_HAT1 above):
-  # 33: right.hat.up
-  # 34: right.hat.right
-  # 35: right.hat.down
-  # 36: right.hat.left

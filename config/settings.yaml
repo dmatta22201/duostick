@@ -1,8 +1,31 @@
-# Duostick settings (not a profile).
-# Profile used when the duostick service starts (e.g. at login). A bare file name is looked up in
-# this directory; a path with / is used as is.
+# Duostick settings. Shared by every profile; profiles only hold axes, hats and buttons.
+
+# ---- Which profile the service loads at startup -------------------------------------------
+# The profile file to use. A bare file name is looked up in this directory; a path with / is used as is.
 default_profile: config.yaml
-# default: every new login session starts with default_profile.
-# last:    keep the profile chosen with `duostick --config NAME`, also across logins and reboots.
-# (Within one login session the profile chosen with --config always survives service restarts.)
+
+# How a new login session (or reboot) picks its profile:
+#   default: always load default_profile above.
+#   last:    load the profile last chosen with `duostick --config NAME`; falls back to
+#            default_profile if you never chose one or that file is gone or invalid.
+# Either way, a profile chosen with --config stays active for the rest of the login session.
 startup_profile: default
+
+# ---- Virtual device and physical sticks ---------------------------------------------------
+# Games store bindings per device name; keep it stable.
+device_name: "Duostick Virtual Joystick"
+
+# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
+# only see the merged device. Set false when debugging.
+grab: true
+
+# true = exchange the left and right assignments below.
+swap_sides: false
+
+# Which USB port is "left" and which is "right". Both sticks report the same name
+# and no serial number, so they are told apart by USB port path (evdev "phys").
+# `duostick --identify` shows a stick's port and can set the sides; `duostick --swap-sides`
+# exchanges them. The value is matched as a substring. Moving a stick to another port changes it.
+sticks:
+  left:  { phys: "usb-0000:0e:00.3-4.4/" }
+  right: { phys: "usb-0000:0e:00.3-4.3/" }

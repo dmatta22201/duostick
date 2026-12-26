@@ -144,14 +144,30 @@ def validate(raw):
     return cfg
 
 
+# Keys that describe the hardware and the virtual device rather than a game's mapping.
+# They live in settings.yaml and apply to every profile.
+DEVICE_KEYS = ("device_name", "grab", "swap_sides", "sticks")
+_warned = set()
+
+
+def _warn_once(msg):
+    if msg not in _warned:
+        _warned.add(msg)
+        log.warning("%s", msg)
+
+
 def load(path=None):
-    """Load config from ``path``. With no path, load the startup profile (see ``resolve_startup``);
-    built-in defaults if none exists."""
+    """Load the profile at ``path`` combined with the device settings from settings.yaml.
+    With no path, load the startup profile (see ``resolve_startup``); built-in defaults if none exists.
+
+    Device keys (``DEVICE_KEYS``) come from settings.yaml. A profile that still contains them
+    (written before they moved) is used for any key settings.yaml does not set, with a warning."""
     import yaml
+    device = load_device_settings()
     if path is None:
         path, _ = resolve_startup()
         if path is None:
-            return validate(None)
+            return validate(dict(device))
     if not os.path.exists(path):
         raise ConfigError("config file not found: %s" % path)
     try:
@@ -159,6 +175,21 @@ def load(path=None):
             raw = yaml.safe_load(f)
     except yaml.YAMLError as e:
         raise ConfigError("%s: invalid YAML: %s" % (path, e))
+    if isinstance(raw, dict):
+        raw = dict(raw)
+        overridden = [k for k in DEVICE_KEYS if k in raw and k in device]
+        legacy = [k for k in DEVICE_KEYS if k in raw and k not in device]
+        if overridden:
+            _warn_once("%s: ignoring %s; these are set in %s"
+                       % (path, ", ".join(overridden), settings_path()))
+            for k in overridden:
+                del raw[k]
+        if legacy:
+            _warn_once("%s: move %s to %s (shared by all profiles); using the profile's value for now"
+                       % (path, ", ".join(legacy), settings_path()))
+        raw.update(device)
+    elif raw is None:
+        raw = dict(device)
     try:
         return validate(raw)
     except ConfigError as e:
@@ -167,16 +198,39 @@ def load(path=None):
 # Environment variables are read at call time so tests can point them at temp dirs.
 SETTINGS_NAME = "settings.yaml"
 DEFAULT_PROFILE = "config.yaml"
-DEFAULT_SETTINGS_TEXT = """# Duostick settings (not a profile).
-# Profile used when the duostick service starts (e.g. at login). A bare file name is looked up in
-# this directory; a path with / is used as is.
+DEFAULT_SETTINGS_TEXT = """# Duostick settings. Shared by every profile; profiles only hold axes, hats and buttons.
+
+# ---- Which profile the service loads at startup -------------------------------------------
+# The profile file to use. A bare file name is looked up in this directory; a path with / is used as is.
 default_profile: config.yaml
-# default: every new login session starts with default_profile.
-# last:    keep the profile chosen with `duostick --config NAME`, also across logins and reboots.
-# (Within one login session the profile chosen with --config always survives service restarts.)
+
+# How a new login session (or reboot) picks its profile:
+#   default: always load default_profile above.
+#   last:    load the profile last chosen with `duostick --config NAME`; falls back to
+#            default_profile if you never chose one or that file is gone or invalid.
+# Either way, a profile chosen with --config stays active for the rest of the login session.
 startup_profile: default
+
+# ---- Virtual device and physical sticks ---------------------------------------------------
+# Games store bindings per device name; keep it stable.
+device_name: "Duostick Virtual Joystick"
+
+# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
+# only see the merged device. Set false when debugging.
+grab: true
+
+# true = exchange the left and right assignments below.
+swap_sides: false
+
+# Which USB port is "left" and which is "right". Both sticks report the same name
+# and no serial number, so they are told apart by USB port path (evdev "phys").
+# `duostick --identify` shows a stick's port and can set the sides; `duostick --swap-sides`
+# exchanges them. The value is matched as a substring. Moving a stick to another port changes it.
+sticks:
+  left:  { phys: "usb-0000:0e:00.3-4.4/" }
+  right: { phys: "usb-0000:0e:00.3-4.3/" }
 """
-SETTINGS_KEYS = {"default_profile", "startup_profile"}
+SETTINGS_KEYS = {"default_profile", "startup_profile"} | set(DEVICE_KEYS)
 def config_dir():
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "duostick")
 def settings_path():
@@ -194,21 +248,43 @@ def write_atomic(path, text):
     with open(tmp, "w") as f:
         f.write(text)
     os.replace(tmp, path)
-def load_settings():
-    """Return {'default_profile': str, 'startup_profile': 'default'|'last'}; defaults if the file is missing."""
+def _read_settings_raw():
+    """Parsed settings.yaml as a dict ({} if missing). Raises ConfigError on bad YAML or unknown keys."""
     import yaml
-    out = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
     path = settings_path()
     if not os.path.exists(path):
-        return out
+        return {}
     try:
         with open(path) as f:
             raw = yaml.safe_load(f)
     except yaml.YAMLError as e:
         raise ConfigError("%s: invalid YAML: %s" % (path, e))
+    raw = raw or {}
     try:
-        raw = raw or {}
         _check_keys(raw, SETTINGS_KEYS, "settings")
+    except ConfigError as e:
+        raise ConfigError("%s: %s" % (path, e))
+    return raw
+def load_device_settings():
+    """The device keys (``DEVICE_KEYS``) that settings.yaml sets, validated. Missing keys are left out."""
+    raw = _read_settings_raw()
+    device = {k: raw[k] for k in DEVICE_KEYS if k in raw}
+    try:
+        validate(dict(device))
+    except ConfigError as e:
+        raise ConfigError("%s: %s" % (settings_path(), e))
+    return device
+def settings_has_sticks():
+    try:
+        return "sticks" in _read_settings_raw()
+    except ConfigError:
+        return False
+def load_settings():
+    """Return {'default_profile': str, 'startup_profile': 'default'|'last'}; defaults if the file is missing."""
+    out = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
+    path = settings_path()
+    raw = _read_settings_raw()
+    try:
         if "default_profile" in raw:
             if not isinstance(raw["default_profile"], str) or not raw["default_profile"].strip():
                 raise ConfigError("default_profile: must be a non-empty file name")

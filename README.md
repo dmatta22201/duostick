@@ -39,7 +39,7 @@ duostick --identify         # press a button on one stick; it says which one it 
 ```
 While the service is running it holds the sticks exclusively, so `--identify` stops the service, listens (30 s by default, change with `--identify-timeout SECONDS`), then restarts it.
 
-If the sides are reversed, run `duostick --swap-sides`. It exchanges the left and right ports in the active profile file (keeping comments and layout, saving the original as `<file>.bak`), prints the before and after, and restarts the service if it is running. `--identify` can also set the sides: after you press a button it says which side that stick has now and asks `Is this the LEFT or RIGHT stick? [l/r/Enter=keep]`. The other stick gets the other side. When stdin is not a terminal it only reports and changes nothing. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
+If the sides are reversed, run `duostick --swap-sides`. It exchanges the left and right ports in `~/.config/duostick/settings.yaml`, so the change applies to every profile (keeping comments and layout, saving the original as `settings.yaml.bak`), prints the before and after, and restarts the service if it is running. `--identify` can also set the sides: after you press a button it says which side that stick has now and asks `Is this the LEFT or RIGHT stick? [l/r/Enter=keep]`. The other stick gets the other side. When stdin is not a terminal it only reports and changes nothing. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
 
 (`duostick` is the launcher installed by `./install.sh`; see Command line.)
 
@@ -156,15 +156,17 @@ duostick --status             # active profile, how it was chosen, settings, ser
 - `settings.yaml` is never a profile.
 - A profile in `~/.config/duostick/` is activated when `--config` is the only action. Any other file (a path elsewhere) is not activated: `python3 -m duostick -c /tmp/t/test.yaml` runs the merger in the foreground with that file, as before (stop the service first, since it holds the sticks). `--foreground` does the same for a profile in the config directory.
 - With `--dry-run`, `--list-devices` or `--identify`, `--config X` only selects the file for that run and activates nothing.
-- `--swap-sides` and `--identify` edit the **active** profile file (or the file given with `--config`). The service is restarted only if the edited file is the active one.
+- `--swap-sides` and `--identify` edit the stick ports in `settings.yaml` (shared by all profiles) and restart the service. Only for an old `settings.yaml` without a `sticks:` section do they edit the active profile instead.
 
 ### settings.yaml
+`~/.config/duostick/settings.yaml` holds everything that is the same for every game: which profile loads at startup (`default_profile`, `startup_profile`) and the device settings `device_name`, `grab`, `swap_sides` and `sticks`. Profiles hold only `axes`, `hats` and `buttons`. A profile written before this change may still contain the device keys; they are used only if `settings.yaml` does not set them, and the service log warns which file to clean up.
+
 `~/.config/duostick/settings.yaml` is created on first run (and by `install.sh`) if missing, and never overwritten:
 ```yaml
 default_profile: config.yaml   # used when the service starts; bare name = in ~/.config/duostick/, or a path
 startup_profile: default       # default | last
 ```
-`./install.sh` copies every `.yaml` file in the project's `config/` folder (profiles and `settings.yaml`) into `~/.config/duostick/`, skipping any file that already exists there; it never overwrites. So to carry your profiles to a new machine, keep them in `config/` (e.g. `cp ~/.config/duostick/*.yaml config/` and commit). Example profile: `config/x4.yaml` (default mapping, right hat as buttons 33-36; see the X4 section). Each profile stores its own left/right stick ports, and USB port paths differ between machines, so after installing check `duostick --config x4 --list-devices`; if the sides are reversed, run `duostick --config x4` then `duostick --swap-sides`. For other games, copy your `config.yaml` to `elite.yaml` and edit.
+`./install.sh` copies every `.yaml` file in the project's `config/` folder (profiles and `settings.yaml`) into `~/.config/duostick/`, skipping any file that already exists there; it never overwrites. So to carry your profiles to a new machine, keep them in `config/` (e.g. `cp ~/.config/duostick/*.yaml config/` and commit). Example profile: `config/x4.yaml` (default mapping, right hat as buttons 33-36; see the X4 section). The stick ports are in `settings.yaml`, not in profiles. USB port paths differ between machines, so after installing on a new machine run `duostick --list-devices`; if the sides are reversed, run `duostick --swap-sides` once and every profile follows. For other games, copy your `config.yaml` to `elite.yaml` and edit.
 
 ### Which profile is used at startup
 The service (login, crash restart, stick plug-in) picks the first of these that exists and validates:
@@ -187,7 +189,7 @@ duostick --status             show active profile and service state
 duostick --list-devices       list input devices, ports, config matches
 duostick --dry-run            print the virtual layout and exit (add --config NAME to preview a profile)
 duostick --identify           press a button to identify a stick, then assign it left/right
-duostick --swap-sides         swap left/right ports in the active profile and restart the service
+duostick --swap-sides         swap left/right ports in settings.yaml and restart the service
 duostick --no-grab -v         run without grabbing, with debug logging
 duostick -c PATH              run in the foreground with another file (not activated)
 ```
@@ -201,7 +203,7 @@ The service waits until both sticks are present, then creates the virtual device
 
 - **`Permission denied` on /dev/uinput**: the udev rule gives the logged-in seat user access (`uaccess`). Log out and in after installing, or check `getfacl /dev/uinput`. Alternative: `sudo usermod -aG input $USER` plus a rule giving group `input` access to uinput, then log in again.
 - **`python3-evdev is not installed`**: `sudo apt install python3-evdev`.
-- **Service says "waiting for stick(s)"**: run `--list-devices`; the `phys` of a stick probably changed (different USB port). Fix `sticks:` in the config.
+- **Service says "waiting for stick(s)"**: run `--list-devices`; the `phys` of a stick probably changed (different USB port). Fix `sticks:` in `settings.yaml`.
 - **`--identify` prints "Press a button" and nothing happens**: the running service grabs the sticks so nothing else can read them. Current versions stop and restart the service automatically. If it still times out, check `pgrep -af duostick` for a hand-started instance and stop it, and compare the listed devices with `--list-devices`.
 - **Left and right are swapped / sides are reversed**: run `duostick --swap-sides`.
 - **Game does not show the device**: start the service before the game; for Proton, restart the game (or `wineserver -k`).

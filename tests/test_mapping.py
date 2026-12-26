@@ -42,7 +42,16 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(set(self.layout.key_codes())), 32)
 
     def test_shipped_yaml_equals_defaults(self):
-        self.assertEqual(config.load(os.path.join(HERE, "..", "config", "config.yaml")), self.cfg)
+        # Shipped profile + shipped settings.yaml == built-in defaults. Use a temp config dir holding
+        # only the shipped settings.yaml so the user's real settings are not read.
+        import shutil
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            os.makedirs(os.path.join(t, "duostick"))
+            shutil.copy(os.path.join(HERE, "..", "config", "settings.yaml"), os.path.join(t, "duostick"))
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": t}):
+                self.assertEqual(config.load(os.path.join(HERE, "..", "config", "config.yaml")), self.cfg)
 
     def test_every_physical_control_mapped_once(self):
         for side in ("left", "right"):

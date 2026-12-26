@@ -30,6 +30,44 @@ class Base(unittest.TestCase):
         return p
     def settings(self, text):
         self.put("settings.yaml", text)
+LEGACY = """device_name: "Old Name"
+grab: false
+swap_sides: false
+sticks:
+  left:  { phys: "A/" }
+  right: { phys: "B/" }
+"""
+class DeviceSettings(Base):
+    def test_settings_apply_to_every_profile(self):
+        self.settings('device_name: "Shared"\ngrab: false\nsticks:\n  left:  { phys: "L/" }\n  right: { phys: "R/" }\n')
+        for name in ("config.yaml", "x4.yaml"):
+            cfg = config.load(self.put(name))
+            self.assertEqual(cfg["device_name"], "Shared")
+            self.assertFalse(cfg["grab"])
+            self.assertEqual(cfg["sticks"]["left"]["phys"], "L/")
+    def test_settings_win_over_legacy_profile_keys(self):
+        self.settings('device_name: "Shared"\n')
+        cfg = config.load(self.put("old.yaml", LEGACY))
+        self.assertEqual(cfg["device_name"], "Shared")       # settings wins
+        self.assertFalse(cfg["grab"])                        # not in settings: profile value used
+        self.assertEqual(cfg["sticks"]["right"]["phys"], "B/")
+    def test_no_device_keys_anywhere_gives_defaults(self):
+        self.settings("default_profile: config.yaml\n")
+        cfg = config.load(self.put("config.yaml"))
+        self.assertEqual(cfg["device_name"], config.DEFAULT_NAME)
+        self.assertEqual(cfg["sticks"]["left"]["phys"], config.DEFAULT_STICKS["left"]["phys"])
+    def test_bad_device_setting_names_settings_file(self):
+        self.settings("grab: maybe\n")
+        with self.assertRaises(config.ConfigError) as cm:
+            config.load(self.put("config.yaml"))
+        self.assertIn("settings.yaml", str(cm.exception))
+        self.assertIn("grab", str(cm.exception))
+    def test_repo_profiles_have_no_device_keys(self):
+        import yaml
+        for n in os.listdir(os.path.join(ROOT, "config")):
+            if n.endswith(".yaml") and n != "settings.yaml":
+                raw = yaml.safe_load(open(os.path.join(ROOT, "config", n)))
+                self.assertFalse(set(raw) & set(config.DEVICE_KEYS), n)
 class ResolveProfile(Base):
     def test_bare_name_forms(self):
         p = self.put("x4.yaml")
@@ -189,19 +227,26 @@ class Cli(Base):
             self.run_cli("-c", p)
         run.assert_called_once()
         self.assertFalse(os.path.exists(config.state_file()))
-    def test_swap_sides_edits_active_profile(self):
+    def test_swap_sides_edits_settings_not_profiles(self):
         config.set_active(self.x4)
-        before_cfg = open(self.cfgp).read()
+        self.run_cli("--profiles")  # creates settings.yaml with the default sticks
+        before = config.sticks_summary(open(config.settings_path()).read())
         self.run_cli("--swap-sides")
-        self.assertEqual(open(self.cfgp).read(), before_cfg)
-        self.assertNotEqual(open(self.x4).read(), GOOD)
-        self.restart_mock.assert_called_once()
-    def test_swap_sides_on_other_profile_does_not_restart(self):
-        config.set_active(self.x4)
-        self.run_cli("--config", "config", "--swap-sides")
-        self.assertNotEqual(open(self.cfgp).read(), GOOD)
+        after = config.sticks_summary(open(config.settings_path()).read())
+        self.assertEqual(after, {"left": before["right"], "right": before["left"]})
+        self.assertEqual(open(self.cfgp).read(), GOOD)
         self.assertEqual(open(self.x4).read(), GOOD)
-        self.restart_mock.assert_not_called()
+        self.restart_mock.assert_called_once()
+        # every profile now uses the swapped ports
+        for p in (self.cfgp, self.x4):
+            self.assertEqual(config.load(p)["sticks"]["left"]["phys"], before["right"])
+    def test_swap_sides_legacy_profile_without_settings_sticks(self):
+        self.settings("default_profile: config.yaml\n")
+        legacy = self.put("old.yaml", LEGACY)
+        config.set_active(legacy)
+        self.run_cli("--swap-sides")
+        self.assertEqual(config.sticks_summary(open(legacy).read()), {"left": "B/", "right": "A/"})
+        self.restart_mock.assert_called_once()
     def test_profiles_and_status_listing(self):
         config.set_active(self.x4)
         out = self.run_cli("--profiles")
