@@ -2,13 +2,16 @@
 # Duostick installer. RUN THIS YOURSELF: it uses sudo for the system files
 # (udev rules, modules-load.d) and optionally for apt. Safe to re-run.
 #   ./install.sh              install
-#   ./install.sh --uninstall  remove (your config is kept)
+#   ./install.sh --uninstall  remove (your config and profiles are kept)
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$HOME/.local/share/duostick"
 CFG="$HOME/.config/duostick"
 UNIT_DIR="$HOME/.config/systemd/user"
+BIN="$HOME/.local/bin"
+LAUNCHER="$BIN/duostick"
+MARK="# duostick-launcher"
 RULES=/etc/udev/rules.d/71-duostick.rules
 MODS=/etc/modules-load.d/duostick-uinput.conf
 
@@ -27,9 +30,10 @@ if [ "${1:-}" = "--uninstall" ]; then
     rm -f "$UNIT_DIR/duostick.service"
     systemctl --user daemon-reload
     rm -rf "$APP"
+    if [ -f "$LAUNCHER" ] && grep -q "^$MARK" "$LAUNCHER"; then rm -f "$LAUNCHER"; fi
     sudo rm -f "$RULES" "$MODS"
     reload_udev
-    echo "Removed. Your config in $CFG was kept."
+    echo "Removed. Your config and profiles in $CFG were kept."
     exit 0
 fi
 
@@ -70,6 +74,28 @@ if [ ! -e "$CFG/config.yaml" ]; then
 else
     echo "Keeping existing $CFG/config.yaml"
 fi
+if [ ! -e "$CFG/settings.yaml" ]; then
+    cp "$SRC/config/settings.yaml" "$CFG/settings.yaml"
+    echo "Created $CFG/settings.yaml"
+else
+    echo "Keeping existing $CFG/settings.yaml"
+fi
+# `duostick` command (no sudo). Only overwrites a launcher this installer wrote.
+mkdir -p "$BIN"
+if [ -e "$LAUNCHER" ] && ! grep -q "^$MARK" "$LAUNCHER"; then
+    echo "WARNING: $LAUNCHER exists and was not written by this installer; leaving it alone." >&2
+else
+    cat > "$LAUNCHER" <<'LAUNCH'
+#!/bin/sh
+# duostick-launcher (written by install.sh)
+PYTHONPATH="$HOME/.local/share/duostick${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m duostick "$@"
+LAUNCH
+    chmod 755 "$LAUNCHER"
+fi
+case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) echo "NOTE: $BIN is not on your PATH; log out and in (Ubuntu adds it when the directory exists) or add it to ~/.profile." ;;
+esac
 install -m 0644 "$SRC/packaging/duostick.service" "$UNIT_DIR/duostick.service"
 systemctl --user daemon-reload
 systemctl --user enable --now duostick.service
@@ -78,7 +104,8 @@ cat <<MSG
 
 Installed. Check:  systemctl --user status duostick
                    journalctl --user -u duostick -f
-Which stick is left/right:  PYTHONPATH=$APP python3 -m duostick --identify
-Edit $CFG/config.yaml, then: systemctl --user restart duostick
+Which stick is left/right:  duostick --identify
+Profiles:                   duostick --profiles   (example profile: $SRC/config/x4.yaml, copy it to $CFG to use it)
+Edit a profile in $CFG, then: duostick --config NAME (re-applies it)
 If /dev/uinput is still not writable, log out and back in (see README).
 MSG

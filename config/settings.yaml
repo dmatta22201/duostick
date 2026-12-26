@@ -1,0 +1,8 @@
+# Duostick settings (not a profile).
+# Profile used when the duostick service starts (e.g. at login). A bare file name is looked up in
+# this directory; a path with / is used as is.
+default_profile: config.yaml
+# default: every new login session starts with default_profile.
+# last:    keep the profile chosen with `duostick --config NAME`, also across logins and reboots.
+# (Within one login session the profile chosen with --config always survives service restarts.)
+startup_profile: default

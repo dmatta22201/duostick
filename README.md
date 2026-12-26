@@ -14,7 +14,7 @@ It reads the two sticks with python-evdev and writes a combined device through `
 | Buttons 1-16 | left buttons 1-16 |
 | Buttons 17-32 | right buttons 1-16 |
 
-Every physical control has its own virtual control. Run `python3 -m duostick --dry-run` to print the full layout.
+Every physical control has its own virtual control. Run `duostick --dry-run` to print the full layout.
 
 ## Install
 
@@ -25,7 +25,7 @@ cd ~/projects/duostick
 ./install.sh
 ```
 
-It installs `python3-evdev`, `python3-yaml` and the test tools (`evtest`, `joystick`, `jstest-gtk`) after asking, copies the app to `~/.local/share/duostick`, creates `~/.config/duostick/config.yaml` (an existing file is never overwritten), installs the user service and starts it. `./install.sh --uninstall` reverses this and keeps your config.
+It installs `python3-evdev`, `python3-yaml` and the test tools (`evtest`, `joystick`, `jstest-gtk`) after asking, copies the app to `~/.local/share/duostick`, creates `~/.config/duostick/config.yaml`, and `settings.yaml` (existing files are never overwritten), installs the `duostick` launcher in `~/.local/bin`, installs the user service and starts it. `./install.sh --uninstall` reverses this and keeps your config.
 
 If you do not want system-wide Python packages: `python3 -m venv --system-site-packages .venv && .venv/bin/pip install evdev`, then run `.venv/bin/python -m duostick`. The udev rules and service still need the installer.
 
@@ -34,14 +34,14 @@ If you do not want system-wide Python packages: `python3 -m venv --system-site-p
 Both sticks have the same name, VID:PID (044f:b10a) and no serial number, so they are told apart by USB port. The default config assumes the port ending `-4.4` is left and `-4.3` is right. That is a guess.
 
 ```bash
-python3 -m duostick --list-devices     # shows both sticks, their ports and which side the config gives them
-python3 -m duostick --identify         # press a button on one stick; it says which one it is
+duostick --list-devices     # shows both sticks, their ports and which side the config gives them
+duostick --identify         # press a button on one stick; it says which one it is
 ```
 While the service is running it holds the sticks exclusively, so `--identify` stops the service, listens (30 s by default, change with `--identify-timeout SECONDS`), then restarts it.
 
-If the sides are reversed, run `python3 -m duostick --swap-sides`. It exchanges the left and right ports in your config (keeping comments and layout, saving the original as `config.yaml.bak`), prints the before and after, and restarts the service if it is running. `--identify` can also set the sides: after you press a button it says which side that stick has now and asks `Is this the LEFT or RIGHT stick? [l/r/Enter=keep]`. The other stick gets the other side. When stdin is not a terminal it only reports and changes nothing. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
+If the sides are reversed, run `duostick --swap-sides`. It exchanges the left and right ports in the active profile file (keeping comments and layout, saving the original as `<file>.bak`), prints the before and after, and restarts the service if it is running. `--identify` can also set the sides: after you press a button it says which side that stick has now and asks `Is this the LEFT or RIGHT stick? [l/r/Enter=keep]`. The other stick gets the other side. When stdin is not a terminal it only reports and changes nothing. If you plug a stick into a different USB port, update `sticks.left.phys` / `sticks.right.phys` (use the value `--identify` prints).
 
-(Run these as `PYTHONPATH=~/.local/share/duostick python3 -m duostick ...` after install, or from the project directory.)
+(`duostick` is the launcher installed by `./install.sh`; see Command line.)
 
 ## Verify
 
@@ -107,9 +107,9 @@ Fix: map the right hat to four buttons. A button source can be a hat direction, 
   36: right.hat.left
 ```
 
-Then `systemctl --user restart duostick` and restart X4. The virtual device then has 1 hat (left stick, X4's D-pad) and 36 buttons; bind the right hat in X4 as joystick buttons 33-36. Games number buttons in order of the buttons present, so these are 33-36 only while buttons 1-32 are all mapped. X4 accepts up to 64 buttons per joystick; Duostick allows virtual buttons 1-56.
+Or use the ready-made profile: `cp config/x4.yaml ~/.config/duostick/x4.yaml` then `duostick --config x4` and restart X4. The virtual device then has 1 hat (left stick, X4's D-pad) and 36 buttons; bind the right hat in X4 as joystick buttons 33-36. Games number buttons in order of the buttons present, so these are 33-36 only while buttons 1-32 are all mapped. X4 accepts up to 64 buttons per joystick; Duostick allows virtual buttons 1-56.
 
-This is off by default because it changes the device for every game. In Elite Dangerous the right hat then shows up as buttons 33-36 instead of the second hat, so existing right-hat bindings need to be rebound to those buttons once. After that the same config works for both games. If you prefer separate layouts, keep two config files (for example save a copy with the change above as `~/.config/duostick/x4.yaml`, and the original as `elite.yaml`) and switch before starting a game, e.g. `cp ~/.config/duostick/x4.yaml ~/.config/duostick/config.yaml && systemctl --user restart duostick`.
+This is off by default because it changes the device for every game. In Elite Dangerous the right hat then shows up as buttons 33-36 instead of the second hat, so existing right-hat bindings need to be rebound to those buttons once. After that the same config works for both games. If you prefer separate layouts, keep one profile per game (`x4.yaml` with the change above, `config.yaml` or `elite.yaml` with the original) and switch with `duostick --config x4` / `duostick --config config` before starting a game (see Profiles).
 
 Tested inside the sniper container with X4's libSDL3 using fake sticks: the virtual device had 1 hat and 36 buttons, and moving the fake right hat up, right, down, left pressed buttons 33, 34, 35, 36 (SDL indices 32-35), with no hat events. The left hat still produced hat 0 events. Not tested: binding them in X4.
 
@@ -141,22 +141,56 @@ Restore the normal launch option afterwards. To run the same probe by hand insid
 
 You can also add `-logfile x4.log` after `%command%`. X4 then writes `x4.log` to `~/.config/EgoSoft/X4/<id>/`, which may list the input devices it opened.
 
+## Profiles (one config per game)
+A profile is a normal config file in `~/.config/duostick/` (`config.yaml`, `x4.yaml`, `elite.yaml`, ...). Switch the running service to one with:
+```bash
+duostick --config x4          # or x4.yaml; searches ~/.config/duostick/
+duostick --profiles           # list profiles, * marks the active one, (default) the startup one
+duostick --status             # active profile, how it was chosen, settings, service state, sticks
+```
+`--config NAME` validates the profile first (bad YAML or an invalid mapping prints the error and changes nothing; the current profile keeps running). If it is valid, it is recorded as active and `duostick.service` is restarted, which recreates the virtual device with the new mapping. Start or restart the game afterwards. If the service is not running, the profile is only recorded and applies the next time it starts (the command says so). An unknown name prints the available profiles and changes nothing. The active profile stays active until the next `--config`.
+
+**How `--config` resolves its argument**
+- A value containing `/` or starting with `~` is a path (relative to the current directory); it must exist.
+- A bare name is looked up in `~/.config/duostick/` as `NAME`, then `NAME.yaml`, then `NAME.yml`; if none exists, a file called `NAME` in the current directory is used.
+- `settings.yaml` is never a profile.
+- A profile in `~/.config/duostick/` is activated when `--config` is the only action. Any other file (a path elsewhere) is not activated: `python3 -m duostick -c /tmp/t/test.yaml` runs the merger in the foreground with that file, as before (stop the service first, since it holds the sticks). `--foreground` does the same for a profile in the config directory.
+- With `--dry-run`, `--list-devices` or `--identify`, `--config X` only selects the file for that run and activates nothing.
+- `--swap-sides` and `--identify` edit the **active** profile file (or the file given with `--config`). The service is restarted only if the edited file is the active one.
+
+### settings.yaml
+`~/.config/duostick/settings.yaml` is created on first run (and by `install.sh`) if missing, and never overwritten:
+```yaml
+default_profile: config.yaml   # used when the service starts; bare name = in ~/.config/duostick/, or a path
+startup_profile: default       # default | last
+```
+Example profile: `config/x4.yaml` (default mapping, right hat as buttons 33-36; see the X4 section). It is not installed automatically. Copy it: `cp config/x4.yaml ~/.config/duostick/x4.yaml`. Each profile stores its own left/right stick ports, so after copying, check `duostick --config x4 --list-devices`; if the sides are reversed, run `duostick --config x4` then `duostick --swap-sides`. For other games, copy your `config.yaml` to `elite.yaml` and edit.
+
+### Which profile is used at startup
+The service (login, crash restart, stick plug-in) picks the first of these that exists and validates:
+1. The profile chosen with `--config` earlier in this login session (kept in `$XDG_RUNTIME_DIR/duostick/session-profile`, which the system clears at logout). So a crash restart or `systemctl --user restart duostick` keeps your game profile.
+2. With `startup_profile: last` only: the last profile chosen with `--config`, recorded in `$XDG_STATE_HOME/duostick/active` (default `~/.local/state/duostick/active`). It survives logout and reboot.
+3. `default_profile` from `settings.yaml` (initially `config.yaml`).
+4. Built-in defaults. A missing or broken profile is skipped with a warning in the journal, so the service never fails to start because of one.
+
+With the default `startup_profile: default`, every new login starts with `config.yaml` even if you ended the last session with the X4 profile. Set `startup_profile: last` to keep the last one.
+
 ## Changing the mapping
-
-Edit `~/.config/duostick/config.yaml` (commented example: `config/duostick.yaml`), then `systemctl --user restart duostick`. You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `python3 -m duostick --dry-run`.
-
+Edit the profile (`~/.config/duostick/config.yaml`, commented example: `config/duostick.yaml`), then `duostick --config config` (or `systemctl --user restart duostick` for the active one). You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `duostick --config NAME --dry-run`.
 ## Command line
-
+`install.sh` installs a `duostick` launcher in `~/.local/bin` (no sudo; an existing file that it did not write is left alone). Without the installer, use `PYTHONPATH=~/.local/share/duostick python3 -m duostick ...` or run from the project directory.
 ```
-python3 -m duostick                 run the merger (what the service does)
-python3 -m duostick --list-devices  list input devices, ports, config matches
-python3 -m duostick --dry-run       print the virtual layout and exit
-python3 -m duostick --identify      press a button to identify a stick, then assign it left/right
-python3 -m duostick --swap-sides    swap left/right ports in the config and restart the service
-python3 -m duostick --no-grab -v    run without grabbing, with debug logging
-python3 -m duostick -c FILE         use another config file
+duostick                      run the merger in the foreground (what the service does)
+duostick --config NAME        activate profile NAME and restart the service
+duostick --profiles           list profiles
+duostick --status             show active profile and service state
+duostick --list-devices       list input devices, ports, config matches
+duostick --dry-run            print the virtual layout and exit (add --config NAME to preview a profile)
+duostick --identify           press a button to identify a stick, then assign it left/right
+duostick --swap-sides         swap left/right ports in the active profile and restart the service
+duostick --no-grab -v         run without grabbing, with debug logging
+duostick -c PATH              run in the foreground with another file (not activated)
 ```
-
 Unit tests: `python3 -m unittest discover -s tests`.
 
 ## Hot-plug
@@ -169,7 +203,7 @@ The service waits until both sticks are present, then creates the virtual device
 - **`python3-evdev is not installed`**: `sudo apt install python3-evdev`.
 - **Service says "waiting for stick(s)"**: run `--list-devices`; the `phys` of a stick probably changed (different USB port). Fix `sticks:` in the config.
 - **`--identify` prints "Press a button" and nothing happens**: the running service grabs the sticks so nothing else can read them. Current versions stop and restart the service automatically. If it still times out, check `pgrep -af duostick` for a hand-started instance and stop it, and compare the listed devices with `--list-devices`.
-- **Left and right are swapped / sides are reversed**: run `python3 -m duostick --swap-sides`.
+- **Left and right are swapped / sides are reversed**: run `duostick --swap-sides`.
 - **Game does not show the device**: start the service before the game; for Proton, restart the game (or `wineserver -k`).
 - **Two extra "T.16000M" devices in game**: hidraw note above.
 - **An axis moves backwards**: `invert: true` for that axis, or invert it in the game.

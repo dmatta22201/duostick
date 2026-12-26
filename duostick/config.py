@@ -5,6 +5,7 @@ replaces the default section; unlisted virtual controls are then unmapped.
 """
 
 import copy
+import logging
 import os
 import re
 import shutil
@@ -12,6 +13,7 @@ import shutil
 from .mapping import (AXIS_TARGETS, HAT_TARGETS, VIRTUAL_BUTTON_COUNT, MappingError,
                       SIDES, build_layout, parse_source)
 
+log = logging.getLogger("duostick")
 DEFAULT_NAME = "Duostick Virtual Joystick"
 USER_CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                            "duostick", "config.yaml")
@@ -143,14 +145,15 @@ def validate(raw):
 
 
 def load(path=None):
-    """Load config from ``path`` or the user config; defaults if no file exists."""
+    """Load config from ``path``. With no path, load the startup profile (see ``resolve_startup``);
+    built-in defaults if none exists."""
     import yaml
-    explicit = path is not None
-    path = path or USER_CONFIG
+    if path is None:
+        path, _ = resolve_startup()
+        if path is None:
+            return validate(None)
     if not os.path.exists(path):
-        if explicit:
-            raise ConfigError("config file not found: %s" % path)
-        return validate(None)
+        raise ConfigError("config file not found: %s" % path)
     try:
         with open(path) as f:
             raw = yaml.safe_load(f)
@@ -160,8 +163,169 @@ def load(path=None):
         return validate(raw)
     except ConfigError as e:
         raise ConfigError("%s: %s" % (path, e))
-
-
+# ---- profiles, settings and active-profile state -------------------------------------------
+# Environment variables are read at call time so tests can point them at temp dirs.
+SETTINGS_NAME = "settings.yaml"
+DEFAULT_PROFILE = "config.yaml"
+DEFAULT_SETTINGS_TEXT = """# Duostick settings (not a profile).
+# Profile used when the duostick service starts (e.g. at login). A bare file name is looked up in
+# this directory; a path with / is used as is.
+default_profile: config.yaml
+# default: every new login session starts with default_profile.
+# last:    keep the profile chosen with `duostick --config NAME`, also across logins and reboots.
+# (Within one login session the profile chosen with --config always survives service restarts.)
+startup_profile: default
+"""
+SETTINGS_KEYS = {"default_profile", "startup_profile"}
+def config_dir():
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "duostick")
+def settings_path():
+    return os.path.join(config_dir(), SETTINGS_NAME)
+def state_dir():
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "duostick")
+def state_file():
+    return os.path.join(state_dir(), "active")
+def session_file():
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    return os.path.join(rt, "duostick", "session-profile") if rt else None
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+def load_settings():
+    """Return {'default_profile': str, 'startup_profile': 'default'|'last'}; defaults if the file is missing."""
+    import yaml
+    out = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
+    path = settings_path()
+    if not os.path.exists(path):
+        return out
+    try:
+        with open(path) as f:
+            raw = yaml.safe_load(f)
+    except yaml.YAMLError as e:
+        raise ConfigError("%s: invalid YAML: %s" % (path, e))
+    try:
+        raw = raw or {}
+        _check_keys(raw, SETTINGS_KEYS, "settings")
+        if "default_profile" in raw:
+            if not isinstance(raw["default_profile"], str) or not raw["default_profile"].strip():
+                raise ConfigError("default_profile: must be a non-empty file name")
+            out["default_profile"] = raw["default_profile"].strip()
+        if "startup_profile" in raw:
+            if raw["startup_profile"] not in ("default", "last"):
+                raise ConfigError("startup_profile: must be 'default' or 'last'")
+            out["startup_profile"] = raw["startup_profile"]
+    except ConfigError as e:
+        raise ConfigError("%s: %s" % (path, e))
+    return out
+def ensure_settings():
+    """Create settings.yaml with the defaults if missing. Never overwrites. Returns True if created."""
+    path = settings_path()
+    if os.path.exists(path):
+        return False
+    write_atomic(path, DEFAULT_SETTINGS_TEXT)
+    return True
+def list_profiles():
+    """Sorted profile file names (*.yaml, *.yml) in the config dir, excluding settings.yaml."""
+    d = config_dir()
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return []
+    return sorted(n for n in names if n.lower().endswith((".yaml", ".yml")) and n != SETTINGS_NAME
+                  and os.path.isfile(os.path.join(d, n)))
+def in_config_dir(path):
+    return os.path.dirname(os.path.abspath(path)) == os.path.abspath(config_dir())
+def resolve_profile(arg):
+    """Resolve a --config argument to an absolute file path (raises ConfigError).
+    * contains '/' or starts with '~': a path (~ expanded, relative to cwd); must exist.
+    * bare name: <config dir>/NAME, then NAME.yaml, then NAME.yml; then a file NAME in the cwd."""
+    d = config_dir()
+    if "/" in arg or arg.startswith("~"):
+        path = os.path.abspath(os.path.expanduser(arg))
+        if not os.path.isfile(path):
+            raise ConfigError("config file not found: %s" % path)
+    else:
+        path = None
+        for cand in (arg, arg + ".yaml", arg + ".yml"):
+            p = os.path.join(d, cand)
+            if os.path.isfile(p):
+                path = p
+                break
+        if path is None and os.path.isfile(arg):
+            path = os.path.abspath(arg)
+        if path is None:
+            avail = list_profiles()
+            raise ConfigError("profile %r not found in %s. Available profiles: %s"
+                              % (arg, d, ", ".join(avail) if avail else "(none)"))
+    if os.path.abspath(path) == os.path.abspath(settings_path()):
+        raise ConfigError("%s is the settings file, not a profile" % SETTINGS_NAME)
+    return path
+def set_active(path):
+    """Record ``path`` as the active profile: session file (cleared at logout) and persistent state file."""
+    path = os.path.abspath(path)
+    sf = session_file()
+    if sf:
+        write_atomic(sf, path + "\n")
+    write_atomic(state_file(), path + "\n")
+def _read_path(file):
+    if not file:
+        return None
+    try:
+        with open(file) as f:
+            line = f.readline().strip()
+    except OSError:
+        return None
+    return line or None
+def read_active_state():
+    return _read_path(state_file())
+def resolve_startup(check=True):
+    """Pick the profile to run: (path or None, reason). Order: session file written by --config,
+    state file when startup_profile is 'last', settings default_profile, then built-in defaults (None).
+    With ``check`` a candidate must load and validate; a bad one is skipped with a warning, so the
+    service never fails to start because of a profile. Without it, only existence is tested."""
+    def usable(path, what):
+        if not path:
+            return False
+        try:
+            if check:
+                load(path)
+            elif not os.path.isfile(path):
+                return False
+            return True
+        except ConfigError as e:
+            log.warning("ignoring %s: %s", what, e)
+            return False
+    path = _read_path(session_file())
+    if usable(path, "session profile"):
+        return path, "--config in this session"
+    try:
+        settings = load_settings()
+    except ConfigError as e:
+        log.warning("ignoring settings: %s", e)
+        settings = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
+    if settings["startup_profile"] == "last":
+        path = read_active_state()
+        if usable(path, "last active profile"):
+            return path, "last active profile (startup_profile: last)"
+    name = settings["default_profile"]
+    path = os.path.abspath(os.path.expanduser(name)) if ("/" in name or name.startswith("~")) \
+        else os.path.join(config_dir(), name)
+    if usable(path, "default profile"):
+        return path, "default_profile in settings.yaml"
+    return None, "built-in defaults (no usable profile file)"
+def active_path():
+    """Path of the active profile file, or None if only built-in defaults apply."""
+    return resolve_startup(check=False)[0]
+def default_profile_path():
+    try:
+        name = load_settings()["default_profile"]
+    except ConfigError:
+        name = DEFAULT_PROFILE
+    return os.path.abspath(os.path.expanduser(name)) if ("/" in name or name.startswith("~")) \
+        else os.path.join(config_dir(), name)
 def stick_matches(cfg):
     """Return {'left': match, 'right': match}, honoring swap_sides."""
     s = cfg["sticks"]

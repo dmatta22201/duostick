@@ -86,14 +86,62 @@ def _restart_if_running():
     else:
         print("duostick service is not running; the change applies next time it starts.")
 def _config_path(path):
-    path = path or config.USER_CONFIG
+    """File to edit: ``path`` if given, else the active profile, else the user's config.yaml."""
+    path = path or config.active_path() or os.path.join(config.config_dir(), config.DEFAULT_PROFILE)
     if not os.path.exists(path):
         sys.exit("No config file at %s to edit. Run ./install.sh or copy config/duostick.yaml there." % path)
     return path
+def _is_active(path):
+    active = config.active_path()
+    return bool(active) and os.path.abspath(path) == os.path.abspath(active)
+def cmd_profiles():
+    active, default = config.active_path(), config.default_profile_path()
+    print("Profiles in %s:" % config.config_dir())
+    names = config.list_profiles()
+    for n in names:
+        path = os.path.join(config.config_dir(), n)
+        tags = []
+        if active and os.path.abspath(path) == os.path.abspath(active):
+            tags.append("active")
+        if os.path.abspath(path) == os.path.abspath(default):
+            tags.append("default")
+        print("  %s %s%s" % ("*" if "active" in tags else " ", n, "  (%s)" % ", ".join(tags) if tags else ""))
+    if not names:
+        print("  (none)")
+    if active and not config.in_config_dir(active):
+        print("  * %s  (active, outside the config dir)" % active)
+    print("* = active. Switch with: duostick --config NAME")
+def cmd_status():
+    path, why = config.resolve_startup()
+    print("Active profile : %s" % (path or "(built-in defaults)"))
+    print("Chosen by      : %s" % why)
+    try:
+        st = config.load_settings()
+        print("Default profile: %s" % config.default_profile_path())
+        print("startup_profile: %s" % st["startup_profile"])
+    except config.ConfigError as e:
+        print("Settings       : error: %s" % e)
+    print("Service        : %s" % ("active" if _service_active() else "not running"))
+    try:
+        cfg = config.load(path)
+        found = devices.find_sticks(config.stick_matches(cfg))
+        print("Sticks         : left=%s right=%s" % (found["left"] or "NOT FOUND", found["right"] or "NOT FOUND"))
+    except (config.ConfigError, SystemExit, OSError) as e:
+        print("Sticks         : unknown (%s)" % (e if str(e) else type(e).__name__))
+def cmd_activate(path):
+    """Validate ``path`` (a profile file), make it the active profile, restart the service."""
+    try:
+        config.load(path)
+    except config.ConfigError as e:
+        sys.exit("config error: %s\nNothing changed; the current profile keeps running." % e)
+    config.set_active(path)
+    print("Active profile: %s" % path)
+    _restart_if_running()
 def _print_sides(label, sides):
     print("%s: left = %s, right = %s" % (label, sides["left"], sides["right"]))
 def cmd_swap_sides(path):
     path = _config_path(path)
+    restart = _is_active(path)
     try:
         old, new = config.rewrite_file(path, config.swap_stick_text)
         before, after = config.sticks_summary(old), config.sticks_summary(new)
@@ -102,7 +150,10 @@ def cmd_swap_sides(path):
     _print_sides("Before", before)
     _print_sides("After ", after)
     print("Config updated: %s (backup: %s.bak)" % (path, path))
-    _restart_if_running()
+    if restart:
+        _restart_if_running()
+    else:
+        print("This is not the active profile, so the service was not restarted.")
 def _assign(path, port_by_side):
     """Write ``port_by_side`` ({'left': phys, 'right': phys}) into the config."""
     values = {s: '{ phys: "%s" }' % p for s, p in port_by_side.items()}
@@ -202,38 +253,62 @@ def _identify(cfg, evdev, timeout, path=None):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="duostick", description=
 "Merge two Thrustmaster T.16000M joysticks into one virtual joystick.")
-    p.add_argument("-c", "--config", help="config file (default: ~/.config/duostick/config.yaml, else built-in defaults)")
+    p.add_argument("-c", "--config", metavar="PROFILE",
+                   help="profile name in ~/.config/duostick (x4, x4.yaml) or a path. Alone, a profile in that "
+                        "directory becomes the active one and the service restarts; with --dry-run, "
+                        "--list-devices, --identify or --swap-sides it only selects the file to use")
+    p.add_argument("--profiles", action="store_true", help="list profiles, marking the active and default one")
+    p.add_argument("--status", action="store_true", help="show the active profile, settings and service state")
+    p.add_argument("--foreground", action="store_true", help="run the merger in this process with the selected profile (no activation)")
     p.add_argument("--list-devices", action="store_true", help="list input devices and which ones match left/right")
     p.add_argument("--dry-run", action="store_true", help="print the virtual device layout and exit")
     p.add_argument("--identify", action="store_true", help="press a button on a stick to see which one it is")
     p.add_argument("--identify-timeout", type=float, default=30.0, help="seconds --identify waits for a press (default 30)")
-    p.add_argument("--swap-sides", action="store_true", help="exchange the left and right stick ports in the config file and restart the service")
+    p.add_argument("--swap-sides", action="store_true", help="exchange the left and right stick ports in the profile file and restart the service")
     p.add_argument("--no-grab", action="store_true", help="do not grab the physical sticks (debugging)")
     p.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     p.add_argument("--version", action="version", version="duostick " + __version__)
     args = p.parse_args(argv)
-
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(message)s")
+    try:
+        config.ensure_settings()
+    except OSError as e:
+        logging.warning("cannot create settings file: %s", e)
+    if args.profiles:
+        cmd_profiles()
+        return
+    if args.status:
+        cmd_status()
+        return
+    path = None
+    if args.config:
+        try:
+            path = config.resolve_profile(args.config)
+        except config.ConfigError as e:
+            sys.exit("config error: %s" % e)
     if args.swap_sides:
-        cmd_swap_sides(args.config)
+        cmd_swap_sides(path)
+        return
+    other = (args.list_devices or args.dry_run or args.identify or args.foreground or args.no_grab)
+    if path and not other and config.in_config_dir(path):
+        cmd_activate(path)
         return
     try:
-        cfg = config.load(args.config)
+        cfg = config.load(path)
     except config.ConfigError as e:
         sys.exit("config error: %s" % e)
-
     if args.list_devices:
         cmd_list_devices(cfg)
     elif args.dry_run:
         cmd_dry_run(cfg)
     elif args.identify:
-        cmd_identify(cfg, args.identify_timeout, args.config)
+        cmd_identify(cfg, args.identify_timeout, path)
     else:
+        if path:
+            logging.info("running in the foreground with %s (not activated)", path)
         devices.require_evdev()
         from . import daemon
         daemon.run(cfg, cfg["grab"] and not args.no_grab)
-
-
 if __name__ == "__main__":
     main()
