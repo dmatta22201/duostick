@@ -28,17 +28,21 @@ AXIS_TARGETS = {
 # Virtual hats: ABS_HATn -> (x code, y code).
 HAT_TARGETS = {"ABS_HAT%d" % n: (0x10 + 2 * n, 0x11 + 2 * n) for n in range(4)}
 
-# Virtual buttons are numbered 1..32. 1-16 use BTN_JOYSTICK.. (0x120), 17-32 use
-# BTN_TRIGGER_HAPPY1.. (0x2c0). Both are >= BTN_MISC, so SDL/Wine see a joystick.
-VIRTUAL_BUTTON_COUNT = 32
+# Virtual buttons are numbered 1..56. 1-16 use BTN_JOYSTICK.. (0x120), 17-56 use
+# BTN_TRIGGER_HAPPY1..40 (0x2c0..0x2e7). Both are >= BTN_MISC, so SDL/Wine see a joystick.
+# Only the buttons listed in the config exist on the virtual device (default 1-32).
+VIRTUAL_BUTTON_COUNT = 56
+
+# Hat directions usable as button sources (<side>.hat.<dir>): (hat axis, value).
+HAT_DIRECTIONS = {"up": ("y", -1), "down": ("y", 1), "left": ("x", -1), "right": ("x", 1)}
 
 
 def virtual_button_code(number):
     if 1 <= number <= 16:
         return 0x120 + number - 1
-    if 17 <= number <= 32:
+    if 17 <= number <= VIRTUAL_BUTTON_COUNT:
         return 0x2C0 + number - 17
-    raise ValueError("virtual button number must be 1..32, got %r" % (number,))
+    raise ValueError("virtual button number must be 1..%d, got %r" % (VIRTUAL_BUTTON_COUNT, number))
 
 
 OUT_MIN, OUT_MAX = -32767, 32767
@@ -48,7 +52,7 @@ AXIS_FUZZ = 16
 # Used only when a physical stick is not connected (dry-run) or lacks the axis.
 FALLBACK_RANGES = {0x00: (0, 16383), 0x01: (0, 16383), 0x05: (0, 255), 0x06: (0, 255)}
 
-_SRC_RE = re.compile(r"^(left|right)\.(?:(x|y|twist|slider|hat)|btn\.(\d+))$")
+_SRC_RE = re.compile(r"^(left|right)\.(?:(x|y|twist|slider|hat)|btn\.(\d+)|hat\.(up|down|left|right))$")
 
 
 class MappingError(ValueError):
@@ -56,11 +60,15 @@ class MappingError(ValueError):
 
 
 def parse_source(text, where):
-    """Return (side, kind, arg): kind is 'axis' (arg=name), 'hat' or 'button' (arg=1..16)."""
+    """Return (side, kind, arg): kind is 'axis' (arg=name), 'hat', 'button' (arg=1..16)
+    or 'hatdir' (arg=up/down/left/right)."""
     m = _SRC_RE.match(text) if isinstance(text, str) else None
     if not m:
-        raise MappingError("%s: invalid source %r (expected e.g. left.x, right.hat, left.btn.3)" % (where, text))
-    side, ctrl, btn = m.groups()
+        raise MappingError("%s: invalid source %r (expected e.g. left.x, right.hat, left.btn.3, right.hat.up)"
+                           % (where, text))
+    side, ctrl, btn, hatdir = m.groups()
+    if hatdir is not None:
+        return side, "hatdir", hatdir
     if btn is not None:
         n = int(btn)
         if not 1 <= n <= SRC_BTN_COUNT:
@@ -117,6 +125,8 @@ class ButtonMap:
     side: str
     source: str
     src_code: int
+    src_type: int = EV_KEY  # EV_ABS: pressed while the hat axis src_code equals hat_value
+    hat_value: int = 0
 
 
 @dataclass
@@ -182,11 +192,16 @@ def build_layout(cfg, caps=None):
         if source is None:
             continue
         side, kind, arg = parse_source(source, where)
-        if kind != "button":
-            raise MappingError("%s: %r is not a button" % (where, source))
         code = virtual_button_code(number)
-        claim(("key", code), where)
-        layout.buttons.append(ButtonMap(number, code, side, source, SRC_BTN_BASE + arg - 1))
+        if kind == "button":
+            claim(("key", code), where)
+            layout.buttons.append(ButtonMap(number, code, side, source, SRC_BTN_BASE + arg - 1))
+        elif kind == "hatdir":
+            claim(("key", code), where)
+            hat_axis, hat_value = HAT_DIRECTIONS[arg]
+            layout.buttons.append(ButtonMap(number, code, side, source, SRC_HAT[hat_axis], EV_ABS, hat_value))
+        else:
+            raise MappingError("%s: %r is not a button or hat direction" % (where, source))
     layout.buttons.sort(key=lambda b: b.number)
 
     # A virtual ABS code may not be shared between an axis and a hat.
@@ -202,7 +217,7 @@ def build_layout(cfg, caps=None):
         layout.route.setdefault((h.side, EV_ABS, SRC_HAT["x"]), []).append((h, h.x_code))
         layout.route.setdefault((h.side, EV_ABS, SRC_HAT["y"]), []).append((h, h.y_code))
     for b in layout.buttons:
-        layout.route.setdefault((b.side, EV_KEY, b.src_code), []).append(b)
+        layout.route.setdefault((b.side, b.src_type, b.src_code), []).append(b)
     return layout
 
 
@@ -215,7 +230,10 @@ def map_event(layout, side, etype, code, value):
                         scale_axis(value, m.src_min, m.src_max, OUT_MIN, OUT_MAX,
                                    m.invert, m.deadzone, m.centered)))
         elif isinstance(m, ButtonMap):
-            out.append((EV_KEY, m.target_code, 1 if value else 0))
+            if m.src_type == EV_ABS:
+                out.append((EV_KEY, m.target_code, 1 if value == m.hat_value else 0))
+            else:
+                out.append((EV_KEY, m.target_code, 1 if value else 0))
         else:  # (HatMap, virtual code)
             out.append((EV_ABS, m[1], max(HAT_MIN, min(HAT_MAX, value))))
     return out

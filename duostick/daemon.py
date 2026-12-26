@@ -40,7 +40,7 @@ def _sync_state(layout, side, dev, ui):
     """Push the current physical state of ``dev`` to the virtual device."""
     pressed = set(dev.active_keys())
     for b in layout.buttons:
-        if b.side == side:
+        if b.side == side and b.src_type == EV_KEY:  # hat-direction buttons are set below
             ui.write(EV_KEY, b.target_code, 1 if b.src_code in pressed else 0)
     for (s, etype, code) in list(layout.route):
         if s == side and etype == EV_ABS:

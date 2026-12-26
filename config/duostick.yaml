@@ -33,12 +33,16 @@ axes:
   ABS_RUDDER:   { source: right.twist, deadzone: 0.05 }
 
 # Virtual hat (ABS_HAT0..ABS_HAT3) -> <left|right>.hat
+# X4: Foundations treats every hat as the same D-pad. For X4, delete the
+# ABS_HAT1 line and map the right hat to buttons instead (see buttons below).
 hats:
   ABS_HAT0: { source: left.hat }
   ABS_HAT1: { source: right.hat }
 
-# Virtual button number (1..32, as numbered in games) -> <left|right>.btn.<1..16>
-# Use "null" (or delete the line) to leave a button unmapped.
+# Virtual button number (1..56, as numbered in games) -> <left|right>.btn.<1..16>
+# or a hat direction <left|right>.hat.<up|down|left|right> (pressed while the hat
+# points that way; diagonals press two). Use "null" (or delete the line) to leave
+# a button unmapped. Only listed buttons exist on the virtual device.
 buttons:
   1: left.btn.1
   2: left.btn.2
@@ -72,3 +76,8 @@ buttons:
   30: right.btn.14
   31: right.btn.15
   32: right.btn.16
+  # Right hat as buttons 33-36 (for X4; also delete ABS_HAT1 above):
+  # 33: right.hat.up
+  # 34: right.hat.right
+  # 35: right.hat.down
+  # 36: right.hat.left

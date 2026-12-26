@@ -74,9 +74,15 @@ This hides the real sticks from SDL, and the virtual device (product 0xd001) sta
 
 ## X4: Foundations (Steam, native Linux build)
 
-X4 runs natively (no Proton) and reads joysticks through its bundled SDL 3.2.28 (`X4 Foundations/lib/libSDL3.so.0`). Tested against that library: it sees the virtual device as a plain joystick (not a gamepad) with 8 axes, 2 hats and 32 buttons, and it receives axis, hat and button events from it.
+X4 runs natively (no Proton) inside Steam's "Steam Linux Runtime 3.0 (sniper)" container and reads joysticks through its bundled SDL 3.2.28 (`X4 Foundations/lib/libSDL3.so.0`).
 
-The same library also lists the two **grabbed** physical sticks as two "Thrustmaster T.16000M" joysticks. They are silent while Duostick runs, and both have the same SDL GUID. X4 keys its joystick list (`~/.config/EgoSoft/X4/<id>/config.xml`, `<joysticks>`) by GUID, so it can end up reading a silent physical stick in place of the virtual one. When that happens the device is listed but nothing moves while binding.
+What has been tested, inside that same container (`SteamLinuxRuntime_sniper/run`) with X4's own libSDL3 and the hint X4 sets (`SDL_JOYSTICK_HIDAPI=0`):
+
+- `/dev/input` and `/run/udev` are visible in the container, and the virtual event node can be opened.
+- SDL lists **Duostick Virtual Joystick** as a plain joystick (not a gamepad) with 8 axes, 2 hats and 32 buttons, and delivers axis events over the full range on all 8 axes. This holds with and without udev (`SDL_JOYSTICK_DISABLE_UDEV=1`).
+- X4's executable handles joystick axis events for axes 0-15 of any device it opened as a plain joystick, with no check on the device layout. It ignores joystick axis events from a device it opened as a **gamepad** (it uses the gamepad mapping instead), and from a device that is not assigned to one of its joystick slots (`<joysticks>` in `~/.config/EgoSoft/X4/<id>/config.xml`).
+
+In the game, with the launch option from step 2 below, all axes and buttons of the virtual device work (confirmed by the user; no change to the merger was needed). The two grabbed physical sticks are also listed by SDL (silent while Duostick runs); the launch option hides them:
 
 1. Start the Duostick service before X4.
 2. In Steam, open X4's Properties > General > Launch Options and enter:
@@ -88,6 +94,27 @@ The same library also lists the two **grabbed** physical sticks as two "Thrustma
 4. Start X4. Under Settings > Controls > Manage Controllers / Joysticks, only **Duostick Virtual Joystick** should be listed (your keyboard's "System Control" device may also be listed). Make sure it is enabled and assigned to a joystick slot.
 5. Before binding an axis, move both sliders to the middle. They are throttle-style axes, so at the end stop they report full deflection. Some binding screens treat an axis held at full deflection as active and stop listening. Then click the control and move the axis you want.
 
+### Both hats act as the same hat in X4
+
+X4 turns every hat of a joystick into the same D-pad inputs (`INPUT_XBUTTON_DPAD_UP` and so on, found in X4's executable). It drops the hat number, so the left and right hats trigger the same bindings. Elite Dangerous keeps them apart.
+
+Fix: map the right hat to four buttons. A button source can be a hat direction, `<left|right>.hat.<up|down|left|right>`; the button is pressed while the hat points that way (a diagonal presses two). In `~/.config/duostick/config.yaml`, delete the `ABS_HAT1` line under `hats:` and add under `buttons:`:
+
+```yaml
+  33: right.hat.up
+  34: right.hat.right
+  35: right.hat.down
+  36: right.hat.left
+```
+
+Then `systemctl --user restart duostick` and restart X4. The virtual device then has 1 hat (left stick, X4's D-pad) and 36 buttons; bind the right hat in X4 as joystick buttons 33-36. Games number buttons in order of the buttons present, so these are 33-36 only while buttons 1-32 are all mapped. X4 accepts up to 64 buttons per joystick; Duostick allows virtual buttons 1-56.
+
+This is off by default because it changes the device for every game. In Elite Dangerous the right hat then shows up as buttons 33-36 instead of the second hat, so existing right-hat bindings need to be rebound to those buttons once. After that the same config works for both games. If you prefer separate layouts, keep two config files (for example save a copy with the change above as `~/.config/duostick/x4.yaml`, and the original as `elite.yaml`) and switch before starting a game, e.g. `cp ~/.config/duostick/x4.yaml ~/.config/duostick/config.yaml && systemctl --user restart duostick`.
+
+Tested inside the sniper container with X4's libSDL3 using fake sticks: the virtual device had 1 hat and 36 buttons, and moving the fake right hat up, right, down, left pressed buttons 33, 34, 35, 36 (SDL indices 32-35), with no hat events. The left hat still produced hat 0 events. Not tested: binding them in X4.
+
+### Axis names
+
 X4 has eight joystick axis names: X, Y, Z, RX, RY, RZ, SLIDER1, SLIDER2. With the default layout they should correspond to left X, left Y, left slider, right X, right Y, left twist, right slider, right twist (SDL numbers the axes in that order; X4's naming of the last two is inferred, not tested).
 
 The steps above assume an X11 session (Ubuntu's default "Ubuntu on Xorg" or a GNOME X11 login). Under Wayland, X4's start script (`testandlaunch`) unsets `SDL_GAMECONTROLLER_IGNORE_DEVICES` unless SDL is told to use X11, and SDL 3.2 has a reported bug on Wayland where devices are listed but send no input ([libsdl-org/SDL#15227](https://github.com/libsdl-org/SDL/issues/15227)). On Wayland use:
@@ -96,7 +123,23 @@ The steps above assume an X11 session (Ubuntu's default "Ubuntu on Xorg" or a GN
 SDL_VIDEODRIVER=x11 SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
 ```
 
-If axes still do not register, add `-logfile x4.log` after `%command%`. X4 should then write `x4.log` to `~/.config/EgoSoft/X4/<id>/`, which may list the input devices it opened.
+### If axes still do not register: run the SDL probe with X4's environment
+
+`tools/sdl_probe.py` uses X4's libSDL3 and the hint X4 sets, prints the `SDL_*` / Steam Input environment, whether each device is classified as a gamepad (with its mapping), and counts the axis, hat and button events it receives. To run it with exactly the environment Steam gives X4, set X4's launch options temporarily to:
+
+```
+SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a python3 /home/dave/projects/duostick/tools/sdl_probe.py --seconds 20 > /tmp/duostick-probe.txt 2>&1; SDL_GAMECONTROLLER_IGNORE_DEVICES=0x044f/0xb10a %command%
+```
+
+Start X4 from Steam and move every axis on both sticks for the first 20 seconds (before the game window appears). Then look at `/tmp/duostick-probe.txt`:
+
+- `gamepad=True` on the Duostick line: Steam or a mapping file is making SDL treat it as a gamepad, and X4 drops its joystick axes. The `mapping:` line and the `env SDL_GAMECONTROLLERCONFIG=` line show where the mapping comes from. Check that Steam Input is off for X4 and under Steam > Settings > Controller ("Enable Steam Input for generic controllers" off).
+- `axis` lines with events and full ranges, `gamepad=False`: SDL works in X4's environment and the problem is inside X4 (slot assignment or the binding screen). In X4, under Manage Controllers / Joysticks, make sure Duostick is enabled and is joystick 1.
+- `No joystick events received`: the device is not readable in X4's environment; include the file when reporting.
+
+Restore the normal launch option afterwards. To run the same probe by hand inside the runtime: `~/.steam/steam/steamapps/common/SteamLinuxRuntime_sniper/run -- python3 tools/sdl_probe.py`.
+
+You can also add `-logfile x4.log` after `%command%`. X4 then writes `x4.log` to `~/.config/EgoSoft/X4/<id>/`, which may list the input devices it opened.
 
 ## Changing the mapping
 

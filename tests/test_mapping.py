@@ -99,3 +99,33 @@ class ValidationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HatButtonTests(unittest.TestCase):
+    def setUp(self):
+        raw = {"hats": {"ABS_HAT0": "left.hat"},
+               "buttons": {1: "left.btn.1", 33: "right.hat.up", 34: "right.hat.right",
+                           35: "right.hat.down", 36: "right.hat.left", 56: "left.hat.up"}}
+        self.layout = build_layout(config.validate(raw), CAPS)
+
+    def test_layout(self):
+        self.assertEqual(len(self.layout.hats), 1)
+        self.assertEqual(self.layout.key_codes(), [0x120, 0x2D0, 0x2D1, 0x2D2, 0x2D3, 0x2E7])
+        self.assertEqual([c[0] for c in self.layout.abs_codes() if c[0] >= 0x10], [0x10, 0x11])
+
+    def test_events(self):
+        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x11, -1),
+                         [(EV_KEY, 0x2D0, 1), (EV_KEY, 0x2D2, 0)])
+        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x11, 0),
+                         [(EV_KEY, 0x2D0, 0), (EV_KEY, 0x2D2, 0)])
+        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x10, 1),
+                         [(EV_KEY, 0x2D1, 1), (EV_KEY, 0x2D3, 0)])
+        # Left hat feeds both the virtual hat and button 56.
+        self.assertEqual(map_event(self.layout, "left", EV_ABS, 0x11, -1),
+                         [(EV_ABS, 0x11, -1), (EV_KEY, 0x2E7, 1)])
+
+    def test_rejects_bad_sources(self):
+        for raw in ({"buttons": {33: "right.hat.middle"}}, {"buttons": {57: "right.hat.up"}},
+                    {"hats": {"ABS_HAT0": "left.hat.up"}}, {"axes": {"ABS_X": "left.hat.up"}}):
+            with self.assertRaises(config.ConfigError):
+                config.validate(raw)
