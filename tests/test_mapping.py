@@ -151,7 +151,8 @@ class ValidationTests(unittest.TestCase):
         self.assertRejects(self.prof(axes={"left.x": {"to": "axis1", "bogus": 1}}), "bogus")
 
     def test_sections_required_and_device_keys_rejected(self):
-        self.assertRejects({"axes": {"left.x": "axis1"}}, "missing required keys: hats, buttons")
+        self.assertRejects({"axes": {"left.x": "axis1"}}, "missing sections: hats, buttons")
+        self.assertRejects({"axes": {"left.x": "axis1"}, "hats": {}}, "buttons: {}")
         self.assertRejects(dict(self.prof(), grab=True), "belong in settings.yaml")
         self.assertRejects({"axes": {}, "hats": {}, "buttons": {}}, "maps no axes")
         self.assertRejects(dict(self.prof(), bogus=1), "profile.bogus")

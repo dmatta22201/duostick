@@ -196,7 +196,7 @@ buttons:
 - Physical controls, per stick (`left.` / `right.`): `x` (left/right), `y` (forward/back), `twist`, `slider`, `hat`, `btn.1` .. `btn.16`, and `hat.up` / `hat.down` / `hat.left` / `hat.right` as buttons.
 - Game controls: `axis1`..`axis11`, `hat1`..`hat4`, `button1`..`button56`. Each can be used once; using one twice is an error naming both controls.
 - Axis options: `invert` and `deadzone` (fraction of travel around the centre) are off unless set; `centered` defaults to false for sliders and true otherwise.
-- A control that is not listed is not sent to the game. All three sections are required; an empty one is `{}`.
+- The `axes:`, `hats:` and `buttons:` sections are all required, so a missing mapping is always visible. To map nothing in a section, write it empty (`hats: {}`). Within a section, a control that is not listed is not sent to the game.
 - Numbers never shift: if you use `axis1`, `axis2` and `axis5`, axes 3 and 4 still exist on the device (they stay centred), so `axis5` is Axis 5 in the game. The same holds for hats and buttons.
 
 Check a profile with `duostick --config NAME --dry-run`: it lists every game axis, hat and button and the physical control on it. Errors name the file and key.

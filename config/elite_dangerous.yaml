@@ -9,7 +9,9 @@
 #   hat.up / hat.down / hat.left / hat.right (a hat direction used as a button)
 # Axis options: { to: axis3, invert: true, deadzone: 0.05, centered: false }
 #   invert/deadzone default off; centered defaults to false for sliders, true otherwise.
-# A control that is not listed is not sent to the game.
+# The axes:, hats: and buttons: sections are all required. To map nothing in a section,
+# write it empty, e.g.  hats: {}
+# Within a section, a control that is not listed is not sent to the game.
 
 axes:
   left.x:       axis1

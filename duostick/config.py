@@ -116,7 +116,11 @@ def validate_profile(raw):
     if stray:
         raise ConfigError("%s belong in %s, not in a profile" % (", ".join(stray), SETTINGS_NAME))
     _check_keys(raw, set(PROFILE_KEYS), "profile")
-    _require(raw, PROFILE_KEYS, "profile")
+    missing = [k for k in PROFILE_KEYS if k not in raw]
+    if missing:
+        raise ConfigError("missing section%s: %s. Every profile needs axes:, hats: and buttons:; "
+                          "write an empty one as e.g.  %s: {}"
+                          % ("s" if len(missing) > 1 else "", ", ".join(missing), missing[0]))
     out = {"axes": {}, "hats": {}, "buttons": {}}
     claimed = {}
 
