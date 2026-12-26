@@ -37,8 +37,13 @@ HAT_COUNT = len(HAT_TARGETS)
 # Only the buttons listed in the config exist on the virtual device (default 1-32).
 VIRTUAL_BUTTON_COUNT = 56
 
-# Hat directions usable as button sources (<side>.hat.<dir>): (hat axis, value).
-HAT_DIRECTIONS = {"up": ("y", -1), "down": ("y", 1), "left": ("x", -1), "right": ("x", 1)}
+# Hat positions usable as button sources (<side>.hat.<position>): (x, y) of the hat.
+# A hat-position button is pressed only while the hat is at exactly that position, so at
+# most one of a hat's eight buttons is down at a time (up-right presses only hat.upright).
+HAT_POSITIONS = {
+    "up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0),
+    "upleft": (-1, -1), "upright": (1, -1), "downleft": (-1, 1), "downright": (1, 1),
+}
 
 
 def virtual_button_code(number):
@@ -56,7 +61,8 @@ AXIS_FUZZ = 16
 # Used only when a physical stick is not connected (dry-run) or lacks the axis.
 FALLBACK_RANGES = {0x00: (0, 16383), 0x01: (0, 16383), 0x05: (0, 255), 0x06: (0, 255)}
 
-_SRC_RE = re.compile(r"^(left|right)\.(?:(x|y|twist|slider|hat)|btn\.(\d+)|hat\.(up|down|left|right))$")
+_SRC_RE = re.compile(r"^(left|right)\.(?:(x|y|twist|slider|hat)|btn\.(\d+)|hat\.(%s))$"
+                     % "|".join(HAT_POSITIONS))
 
 
 class MappingError(ValueError):
@@ -65,11 +71,11 @@ class MappingError(ValueError):
 
 def parse_source(text, where):
     """Return (side, kind, arg): kind is 'axis' (arg=name), 'hat', 'button' (arg=1..16)
-    or 'hatdir' (arg=up/down/left/right)."""
+    or 'hatdir' (arg=a HAT_POSITIONS name, e.g. 'up' or 'upright')."""
     m = _SRC_RE.match(text) if isinstance(text, str) else None
     if not m:
-        raise MappingError("%s: invalid source %r (expected e.g. left.x, right.hat, left.btn.3, right.hat.up)"
-                           % (where, text))
+        raise MappingError("%s: invalid control %r (expected e.g. left.x, right.hat, left.btn.3, right.hat.up, "
+                           "right.hat.upright)" % (where, text))
     side, ctrl, btn, hatdir = m.groups()
     if hatdir is not None:
         return side, "hatdir", hatdir
@@ -128,9 +134,9 @@ class ButtonMap:
     target_code: int
     side: str
     source: str
-    src_code: int
-    src_type: int = EV_KEY  # EV_ABS: pressed while the hat axis src_code equals hat_value
-    hat_value: int = 0
+    src_code: int = None       # physical button code (src_type EV_KEY)
+    src_type: int = EV_KEY     # EV_ABS: a hat position; pressed while the hat is at hat_pos
+    hat_pos: tuple = None
 
 
 @dataclass
@@ -139,6 +145,12 @@ class Layout:
     hats: list = field(default_factory=list)
     buttons: list = field(default_factory=list)
     route: dict = field(default_factory=dict)  # (side, etype, src_code) -> [action, ...]
+    # Hat-position buttons, per side. Their state is decided from the hat's (x, y) once per
+    # physical report (hat_button_events), because x and y arrive as separate events: moving
+    # from up to right passes through (1, -1) between them, which must not press upright.
+    hat_buttons: dict = field(default_factory=dict)   # side -> [ButtonMap, ...]
+    hat_state: dict = field(default_factory=dict)     # side -> [x, y]
+    hat_sent: dict = field(default_factory=dict)      # virtual code -> last value written
 
     # Games number axes, hats and buttons by their order among the codes the device has, so a
     # gap (e.g. axis1, axis2, axis4) would make axis4 show up as "Axis 3". To keep game numbers
@@ -225,8 +237,9 @@ def build_layout(cfg, caps=None):
             layout.buttons.append(ButtonMap(number, code, side, source, SRC_BTN_BASE + arg - 1))
         elif kind == "hatdir":
             claim(("key", code), where)
-            hat_axis, hat_value = HAT_DIRECTIONS[arg]
-            layout.buttons.append(ButtonMap(number, code, side, source, SRC_HAT[hat_axis], EV_ABS, hat_value))
+            b = ButtonMap(number, code, side, source, None, EV_ABS, HAT_POSITIONS[arg])
+            layout.buttons.append(b)
+            layout.hat_buttons.setdefault(side, []).append(b)
         else:
             raise MappingError("%s: %r is not a button or hat direction" % (where, source))
     layout.buttons.sort(key=lambda b: b.number)
@@ -244,12 +257,17 @@ def build_layout(cfg, caps=None):
         layout.route.setdefault((h.side, EV_ABS, SRC_HAT["x"]), []).append((h, h.x_code))
         layout.route.setdefault((h.side, EV_ABS, SRC_HAT["y"]), []).append((h, h.y_code))
     for b in layout.buttons:
-        layout.route.setdefault((b.side, b.src_type, b.src_code), []).append(b)
+        if b.src_type == EV_KEY:
+            layout.route.setdefault((b.side, EV_KEY, b.src_code), []).append(b)
     return layout
 
 
 def map_event(layout, side, etype, code, value):
-    """Translate one physical event into a list of (type, code, value) virtual events."""
+    """Translate one physical event into a list of (type, code, value) virtual events.
+    Hat-position buttons are not emitted here; see hat_button_events."""
+    if etype == EV_ABS and side in layout.hat_buttons and code in (SRC_HAT["x"], SRC_HAT["y"]):
+        st = layout.hat_state.setdefault(side, [0, 0])
+        st[0 if code == SRC_HAT["x"] else 1] = max(HAT_MIN, min(HAT_MAX, value))
     out = []
     for m in layout.route.get((side, etype, code), ()):
         if isinstance(m, AxisMap):
@@ -257,12 +275,22 @@ def map_event(layout, side, etype, code, value):
                         scale_axis(value, m.src_min, m.src_max, OUT_MIN, OUT_MAX,
                                    m.invert, m.deadzone, m.centered)))
         elif isinstance(m, ButtonMap):
-            if m.src_type == EV_ABS:
-                out.append((EV_KEY, m.target_code, 1 if value == m.hat_value else 0))
-            else:
-                out.append((EV_KEY, m.target_code, 1 if value else 0))
-        else:  # (HatMap, virtual code)
+            out.append((EV_KEY, m.target_code, 1 if value else 0))
+        else:  # (HatMap, virtual code): a hat mapped as a hat passes every position through
             out.append((EV_ABS, m[1], max(HAT_MIN, min(HAT_MAX, value))))
+    return out
+
+
+def hat_button_events(layout, side):
+    """Virtual button events for ``side``'s hat-position buttons, from the hat position seen so
+    far. Call at the end of each physical report (SYN_REPORT). Only changes are returned."""
+    out = []
+    pos = tuple(layout.hat_state.get(side, (0, 0)))
+    for b in layout.hat_buttons.get(side, ()):
+        v = 1 if pos == b.hat_pos else 0
+        if layout.hat_sent.get(b.target_code) != v:
+            layout.hat_sent[b.target_code] = v
+            out.append((EV_KEY, b.target_code, v))
     return out
 
 

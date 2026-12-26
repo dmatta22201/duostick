@@ -98,7 +98,7 @@ In the game, with the launch option from step 2 below, all axes and buttons of t
 
 X4 turns every hat of a joystick into the same D-pad inputs (`INPUT_XBUTTON_DPAD_UP` and so on, found in X4's executable). It drops the hat number, so the left and right hats trigger the same bindings. Elite Dangerous keeps them apart.
 
-Fix: map the right hat to four buttons. A hat direction (`right.hat.up`, `.down`, `.left`, `.right`) can be used as a button; it is pressed while the hat points that way (a diagonal presses two). In the profile, delete the `right.hat:` line under `hats:` and add under `buttons:`:
+Fix: map the right hat to buttons. Each of the hat's eight positions can be a button: `right.hat.up`, `.down`, `.left`, `.right`, `.upleft`, `.upright`, `.downleft`, `.downright`. A position's button is pressed only while the hat is exactly there, so up-right presses only `hat.upright`; with just the four below mapped, a diagonal presses nothing. In the profile, delete the `right.hat:` line under `hats:` and add under `buttons:`:
 
 ```yaml
   right.hat.up:    button33
@@ -193,7 +193,7 @@ buttons:
   right.hat.up: button33      # a hat direction as a button
 ```
 
-- Physical controls, per stick (`left.` / `right.`): `x` (left/right), `y` (forward/back), `twist`, `slider`, `hat`, `btn.1` .. `btn.16`, and `hat.up` / `hat.down` / `hat.left` / `hat.right` as buttons.
+- Physical controls, per stick (`left.` / `right.`): `x` (left/right), `y` (forward/back), `twist`, `slider`, `hat`, `btn.1` .. `btn.16`, and the eight hat positions as buttons: `hat.up`, `hat.down`, `hat.left`, `hat.right`, `hat.upleft`, `hat.upright`, `hat.downleft`, `hat.downright`. A hat-position button is pressed only while the hat is exactly at that position (one at a time). A hat mapped as a hat (`left.hat: hat1`) passes all eight positions through unchanged.
 - Game controls: `axis1`..`axis11`, `hat1`..`hat4`, `button1`..`button56`. Each can be used once; using one twice is an error naming both controls.
 - Axis options: `invert` and `deadzone` (fraction of travel around the centre) are off unless set; `centered` defaults to false for sliders and true otherwise.
 - The `axes:`, `hats:` and `buttons:` sections are all required, so a missing mapping is always visible. To map nothing in a section, write it empty (`hats: {}`). Within a section, a control that is not listed is not sent to the game.

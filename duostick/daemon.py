@@ -6,7 +6,7 @@ import signal
 
 from . import devices
 from .config import stick_matches
-from .mapping import EV_ABS, EV_KEY, SIDES, build_layout, map_event
+from .mapping import EV_ABS, EV_KEY, SIDES, SRC_HAT, build_layout, hat_button_events, map_event
 
 log = logging.getLogger("duostick")
 
@@ -42,14 +42,18 @@ def _sync_state(layout, side, dev, ui):
     for b in layout.buttons:
         if b.side == side and b.src_type == EV_KEY:  # hat-direction buttons are set below
             ui.write(EV_KEY, b.target_code, 1 if b.src_code in pressed else 0)
-    for (s, etype, code) in list(layout.route):
-        if s == side and etype == EV_ABS:
-            try:
-                value = dev.absinfo(code).value
-            except Exception:
-                continue
-            for t, c, v in map_event(layout, side, etype, code, value):
-                ui.write(t, c, v)
+    codes = {code for (s, etype, code) in layout.route if s == side and etype == EV_ABS}
+    if side in layout.hat_buttons:
+        codes |= {SRC_HAT["x"], SRC_HAT["y"]}
+    for code in sorted(codes):
+        try:
+            value = dev.absinfo(code).value
+        except Exception:
+            continue
+        for t, c, v in map_event(layout, side, EV_ABS, code, value):
+            ui.write(t, c, v)
+    for t, c, v in hat_button_events(layout, side):
+        ui.write(t, c, v)
     ui.syn()
 
 
@@ -65,6 +69,8 @@ async def _forward(layout, side, dev, ui):
                     dropped = False
                     _sync_state(layout, side, dev, ui)
                 else:
+                    for t, c, v in hat_button_events(layout, side):
+                        ui.write(t, c, v)
                     ui.syn()
         elif not dropped and ev.type in (EV_ABS, EV_KEY):
             for t, c, v in map_event(layout, side, ev.type, ev.code, ev.value):

@@ -4,7 +4,8 @@ import unittest
 import yaml
 
 from duostick import config
-from duostick.mapping import (EV_ABS, EV_KEY, build_layout, describe_layout, map_event, scale_axis)
+from duostick.mapping import (EV_ABS, EV_KEY, build_layout, describe_layout, hat_button_events, map_event,
+                              scale_axis)
 
 HERE = os.path.dirname(__file__)
 ROOT = os.path.join(HERE, "..")
@@ -158,6 +159,22 @@ class ValidationTests(unittest.TestCase):
         self.assertRejects(dict(self.prof(), bogus=1), "profile.bogus")
 
 
+HX, HY = 0x10, 0x11   # physical hat axes
+EIGHT = {"up": 1, "upright": 2, "right": 3, "downright": 4, "down": 5, "downleft": 6, "left": 7, "upleft": 8}
+
+
+def report(layout, side, *xy_events):
+    """Feed one physical report (hat axis events, then SYN_REPORT); return the virtual events."""
+    out = []
+    for code, value in xy_events:
+        out += map_event(layout, side, EV_ABS, code, value)
+    return out + hat_button_events(layout, side)
+
+
+def pressed(layout):
+    return sorted(n for n in range(1, 9) if layout.hat_sent.get(0x120 + n - 1) == 1)
+
+
 class HatButtonTests(unittest.TestCase):
     def setUp(self):
         self.layout = build_layout(cfg_from({"axes": {}, "hats": {"left.hat": "hat1"}, "buttons": {
@@ -168,13 +185,55 @@ class HatButtonTests(unittest.TestCase):
         self.assertEqual(len(self.layout.key_codes()), 56)
         self.assertEqual([c[0] for c in self.layout.abs_codes() if c[0] >= 0x10], [0x10, 0x11])
 
-    def test_events(self):
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x11, -1),
-                         [(EV_KEY, 0x2D0, 1), (EV_KEY, 0x2D2, 0)])
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x10, 1),
-                         [(EV_KEY, 0x2D1, 1), (EV_KEY, 0x2D3, 0)])
-        self.assertEqual(map_event(self.layout, "left", EV_ABS, 0x11, -1),
-                         [(EV_ABS, 0x11, -1), (EV_KEY, 0x2E7, 1)])
+    def test_cardinal_events(self):
+        self.assertEqual(report(self.layout, "right", (HY, -1)),
+                         [(EV_KEY, 0x2D0, 1), (EV_KEY, 0x2D1, 0), (EV_KEY, 0x2D2, 0), (EV_KEY, 0x2D3, 0)])
+        self.assertEqual(report(self.layout, "right", (HY, 0), (HX, 1)),
+                         [(EV_KEY, 0x2D0, 0), (EV_KEY, 0x2D1, 1)])
+
+    def test_diagonal_presses_no_cardinal(self):
+        report(self.layout, "right", (HY, -1))
+        self.assertEqual(report(self.layout, "right", (HX, 1)), [(EV_KEY, 0x2D0, 0)])  # up-right: up released
+
+    def test_hat_as_hat_and_as_button_together(self):
+        # left hat is both hat1 and (via left.hat.up) button56; the hat passes diagonals through
+        self.assertEqual(report(self.layout, "left", (HX, -1), (HY, -1)),
+                         [(EV_ABS, 0x10, -1), (EV_ABS, 0x11, -1), (EV_KEY, 0x2E7, 0)])
+        self.assertEqual(report(self.layout, "left", (HX, 0)), [(EV_ABS, 0x10, 0), (EV_KEY, 0x2E7, 1)])
+
+
+class EightWayTests(unittest.TestCase):
+    def setUp(self):
+        self.layout = build_layout(cfg_from({"axes": {}, "hats": {}, "buttons": {
+            "right.hat.%s" % p: "button%d" % n for p, n in EIGHT.items()}}), CAPS)
+        report(self.layout, "right")  # initial report: hat centred
+
+    def test_each_position_presses_exactly_its_button(self):
+        positions = {"up": (0, -1), "upright": (1, -1), "right": (1, 0), "downright": (1, 1),
+                     "down": (0, 1), "downleft": (-1, 1), "left": (-1, 0), "upleft": (-1, -1)}
+        for name, (x, y) in positions.items():
+            report(self.layout, "right", (HX, x), (HY, y))
+            self.assertEqual(pressed(self.layout), [EIGHT[name]], name)
+        report(self.layout, "right", (HX, 0), (HY, 0))
+        self.assertEqual(pressed(self.layout), [])
+
+    def test_no_transient_press_between_x_and_y(self):
+        report(self.layout, "right", (HY, -1))                       # up
+        events = report(self.layout, "right", (HX, 1), (HY, 0))      # straight to right, x first
+        self.assertNotIn((EV_KEY, 0x120 + EIGHT["upright"] - 1, 1), events)
+        self.assertEqual(pressed(self.layout), [EIGHT["right"]])
+
+    def test_hat_as_hat_passes_diagonals(self):
+        layout = build_layout(cfg_from({"axes": {}, "hats": {"right.hat": "hat1"}, "buttons": {}}), CAPS)
+        self.assertEqual(report(layout, "right", (HX, 1), (HY, -1)), [(EV_ABS, 0x10, 1), (EV_ABS, 0x11, -1)])
+
+    def test_names(self):
+        for bad in ("right.hat.middle", "right.hat.up-right", "right.hat.rightup"):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                config.validate_profile({"axes": {}, "hats": {}, "buttons": {bad: "button1"}})
+
+
+class X4ProfileTests(unittest.TestCase):
 
     def test_x4_profile(self):
         layout = build_layout(cfg_from(shipped("x4.yaml")), CAPS)
