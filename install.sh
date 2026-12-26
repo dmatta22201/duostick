@@ -107,5 +107,5 @@ Installed. Check:  systemctl --user status duostick
 Which stick is left/right:  duostick --identify
 Profiles:                   duostick --profiles   (example profile: $SRC/config/x4.yaml, copy it to $CFG to use it)
 Edit a profile in $CFG, then: duostick --config NAME (re-applies it)
-If /dev/uinput is still not writable, log out and back in (see README).
+If /dev/uinput is still not writable, log out and back in (see docs/troubleshooting.md).
 MSG

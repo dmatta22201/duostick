@@ -136,7 +136,7 @@ async def _main(cfg, grab):
             try:
                 await _session(cfg, paths, grab, stop)
             except PermissionError as e:
-                log.error("permission denied (%s). Is /dev/uinput writable? See README troubleshooting.", e)
+                log.error("permission denied (%s). Is /dev/uinput writable? See docs/troubleshooting.md.", e)
             except OSError as e:
                 log.error("session failed: %s", e)
             if stop.is_set():
