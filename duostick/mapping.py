@@ -25,8 +25,12 @@ AXIS_TARGETS = {
     "ABS_RZ": 0x05, "ABS_THROTTLE": 0x06, "ABS_RUDDER": 0x07, "ABS_WHEEL": 0x08,
     "ABS_GAS": 0x09, "ABS_BRAKE": 0x0A,
 }
-# Virtual hats: ABS_HATn -> (x code, y code).
+AXIS_NAMES = {code: name for name, code in AXIS_TARGETS.items()}
+# Game axis N (1-based, as SDL games number them) is evdev code N-1.
+AXIS_COUNT = len(AXIS_TARGETS)
+# Virtual hats: ABS_HATn -> (x code, y code). Game hat N is ABS_HAT(N-1).
 HAT_TARGETS = {"ABS_HAT%d" % n: (0x10 + 2 * n, 0x11 + 2 * n) for n in range(4)}
+HAT_COUNT = len(HAT_TARGETS)
 
 # Virtual buttons are numbered 1..56. 1-16 use BTN_JOYSTICK.. (0x120), 17-56 use
 # BTN_TRIGGER_HAPPY1..40 (0x2c0..0x2e7). Both are >= BTN_MISC, so SDL/Wine see a joystick.
@@ -136,16 +140,39 @@ class Layout:
     buttons: list = field(default_factory=list)
     route: dict = field(default_factory=dict)  # (side, etype, src_code) -> [action, ...]
 
+    # Games number axes, hats and buttons by their order among the codes the device has, so a
+    # gap (e.g. axis1, axis2, axis4) would make axis4 show up as "Axis 3". To keep game numbers
+    # equal to the numbers in the profile, every slot below the highest one used is created;
+    # unused slots never change (axes rest at centre, hats at 0, buttons released).
+    def filler_axes(self):
+        used = {a.target_code for a in self.axes}
+        top = max(used, default=-1)
+        return [c for c in range(top + 1) if c not in used]
+
+    def filler_hats(self):
+        used = {(h.x_code - 0x10) // 2 for h in self.hats}
+        top = max(used, default=-1)
+        return [n for n in range(top + 1) if n not in used]
+
+    def filler_buttons(self):
+        used = {b.number for b in self.buttons}
+        top = max(used, default=0)
+        return [n for n in range(1, top + 1) if n not in used]
+
     def abs_codes(self):
-        """Sorted list of (virtual code, min, max, fuzz, flat)."""
+        """Sorted list of (virtual code, min, max, fuzz, flat), including filler slots."""
         out = [(a.target_code, OUT_MIN, OUT_MAX, AXIS_FUZZ, 0) for a in self.axes]
-        for h in self.hats:
-            out.append((h.x_code, HAT_MIN, HAT_MAX, 0, 0))
-            out.append((h.y_code, HAT_MIN, HAT_MAX, 0, 0))
+        out += [(c, OUT_MIN, OUT_MAX, AXIS_FUZZ, 0) for c in self.filler_axes()]
+        hat_idx = [(h.x_code - 0x10) // 2 for h in self.hats] + self.filler_hats()
+        for n in hat_idx:
+            out.append((0x10 + 2 * n, HAT_MIN, HAT_MAX, 0, 0))
+            out.append((0x11 + 2 * n, HAT_MIN, HAT_MAX, 0, 0))
         return sorted(out)
 
     def key_codes(self):
-        return sorted(b.target_code for b in self.buttons)
+        """Sorted button codes, including filler buttons."""
+        return sorted([b.target_code for b in self.buttons] +
+                      [virtual_button_code(n) for n in self.filler_buttons()])
 
 
 def build_layout(cfg, caps=None):
@@ -240,10 +267,16 @@ def map_event(layout, side, etype, code, value):
 
 
 def describe_layout(layout):
-    """Human-readable layout (used by --dry-run)."""
-    lines = ["Axes (virtual range %d..%d, fuzz %d, flat 0):" % (OUT_MIN, OUT_MAX, AXIS_FUZZ)]
-    for a in sorted(layout.axes, key=lambda a: a.target_code):
-        extra = []
+    """Human-readable layout (used by --dry-run), numbered the way games show it."""
+    by_code = {a.target_code: a for a in layout.axes}
+    n_axes = len(layout.axes) + len(layout.filler_axes())
+    lines = ["Axes (%d; virtual range %d..%d):" % (n_axes, OUT_MIN, OUT_MAX)]
+    for code in range(n_axes):
+        a = by_code.get(code)
+        if a is None:
+            lines.append("  axis%-2d %-14s (unused, stays centred)  [evdev %s]" % (code + 1, "", AXIS_NAMES[code]))
+            continue
+        extra = ["src range %d..%d" % (a.src_min, a.src_max)]
         if a.invert:
             extra.append("inverted")
         if a.deadzone:
@@ -252,14 +285,18 @@ def describe_layout(layout):
             extra.append("uncentered")
         if a.assumed_range:
             extra.append("source range ASSUMED")
-        lines.append("  %-13s (0x%02x) <- %-13s src range %d..%d %s" % (
-            a.target, a.target_code, a.source, a.src_min, a.src_max, ", ".join(extra)))
-    lines.append("Hats (virtual range %d..%d):" % (HAT_MIN, HAT_MAX))
-    for h in layout.hats:
-        lines.append("  %-13s (0x%02x/0x%02x) <- %s" % (h.target, h.x_code, h.y_code, h.source))
-    lines.append("Buttons (%d):" % len(layout.buttons))
-    for b in layout.buttons:
-        lines.append("  button %-2d (0x%03x) <- %s" % (b.number, b.target_code, b.source))
-    lines.append("Total: %d axes, %d hats, %d buttons (%d ABS codes)" % (
-        len(layout.axes), len(layout.hats), len(layout.buttons), len(layout.abs_codes())))
+        lines.append("  axis%-2d <- %-13s %s  [evdev %s]" % (code + 1, a.source, ", ".join(extra), a.target))
+    by_hat = {(h.x_code - 0x10) // 2: h for h in layout.hats}
+    n_hats = len(layout.hats) + len(layout.filler_hats())
+    lines.append("Hats (%d):" % n_hats)
+    for n in range(n_hats):
+        h = by_hat.get(n)
+        lines.append("  hat%-3d <- %s" % (n + 1, h.source if h else "(unused)"))
+    by_btn = {b.number: b for b in layout.buttons}
+    n_btns = len(layout.buttons) + len(layout.filler_buttons())
+    lines.append("Buttons (%d):" % n_btns)
+    for n in range(1, n_btns + 1):
+        b = by_btn.get(n)
+        lines.append("  button%-2d <- %s" % (n, b.source if b else "(unused)"))
+    lines.append("Total on the virtual device: %d axes, %d hats, %d buttons" % (n_axes, n_hats, n_btns))
     return "\n".join(lines)

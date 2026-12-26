@@ -1,11 +1,23 @@
 import os
 import unittest
 
+import yaml
+
 from duostick import config
-from duostick.mapping import (EV_ABS, EV_KEY, build_layout, map_event, scale_axis)
+from duostick.mapping import (EV_ABS, EV_KEY, build_layout, describe_layout, map_event, scale_axis)
 
 HERE = os.path.dirname(__file__)
-CAPS = {s: {0: (0, 16383), 1: (0, 16383), 5: (0, 1023), 6: (0, 255)} for s in ("left", "right")}
+ROOT = os.path.join(HERE, "..")
+CAPS = {s: {0: (0, 16383), 1: (0, 16383), 5: (0, 255), 6: (0, 255)} for s in ("left", "right")}
+DEVICE = config.validate_device(yaml.safe_load(open(os.path.join(ROOT, "config", "settings.yaml"))))
+
+
+def cfg_from(profile, device=DEVICE):
+    return config.validate(device, config.validate_profile(profile))
+
+
+def shipped(name):
+    return yaml.safe_load(open(os.path.join(ROOT, "config", name)))
 
 
 class ScaleTests(unittest.TestCase):
@@ -27,31 +39,16 @@ class ScaleTests(unittest.TestCase):
                          scale_axis(52, 0, 100))
 
 
-class LayoutTests(unittest.TestCase):
+class ShippedProfileTests(unittest.TestCase):
+    """The shipped config.yaml: game axis numbers as written in the file."""
     def setUp(self):
-        self.cfg = config.validate(None)
+        self.cfg = cfg_from(shipped("config.yaml"))
         self.layout = build_layout(self.cfg, CAPS)
 
-    def test_default_counts_unique(self):
-        self.assertEqual(len(self.layout.axes), 8)
-        self.assertEqual(len(self.layout.hats), 2)
-        self.assertEqual(len(self.layout.buttons), 32)
-        codes = [c[0] for c in self.layout.abs_codes()]
-        self.assertEqual(len(codes), 12)
-        self.assertEqual(len(set(codes)), 12)
-        self.assertEqual(len(set(self.layout.key_codes())), 32)
-
-    def test_shipped_yaml_equals_defaults(self):
-        # Shipped profile + shipped settings.yaml == built-in defaults. Use a temp config dir holding
-        # only the shipped settings.yaml so the user's real settings are not read.
-        import shutil
-        import tempfile
-        from unittest import mock
-        with tempfile.TemporaryDirectory() as t:
-            os.makedirs(os.path.join(t, "duostick"))
-            shutil.copy(os.path.join(HERE, "..", "config", "settings.yaml"), os.path.join(t, "duostick"))
-            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": t}):
-                self.assertEqual(config.load(os.path.join(HERE, "..", "config", "config.yaml")), self.cfg)
+    def test_counts(self):
+        self.assertEqual((len(self.layout.axes), len(self.layout.hats), len(self.layout.buttons)), (8, 2, 32))
+        self.assertEqual(self.layout.filler_axes(), [])
+        self.assertEqual(len(self.layout.key_codes()), 32)
 
     def test_every_physical_control_mapped_once(self):
         for side in ("left", "right"):
@@ -59,82 +56,130 @@ class LayoutTests(unittest.TestCase):
                 etype = EV_KEY if code >= 0x120 else EV_ABS
                 self.assertEqual(len(self.layout.route[(side, etype, code)]), 1, (side, code))
 
-    def test_events(self):
-        self.assertEqual(map_event(self.layout, "left", EV_ABS, 0, 0), [(EV_ABS, 0x00, -32767)])
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0, 16383), [(EV_ABS, 0x03, 32767)])
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 6, 255), [(EV_ABS, 0x06, 32767)])
-        self.assertEqual(map_event(self.layout, "left", EV_ABS, 16, -1), [(EV_ABS, 0x10, -1)])
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 17, 1), [(EV_ABS, 0x13, 1)])
+    def test_axis_numbers_follow_the_file(self):
+        prof = shipped("config.yaml")["axes"]
+        for control, target in prof.items():
+            n = int((target if isinstance(target, str) else target["to"])[4:])
+            side, ctrl = control.split(".")
+            src = {"x": 0, "y": 1, "twist": 5, "slider": 6}[ctrl]
+            ev = map_event(self.layout, side, EV_ABS, src, 0)
+            self.assertEqual(ev[0][1], n - 1, control)   # game axis N == evdev code N-1
+
+    def test_no_deadzones_or_inversion(self):
+        for a in self.layout.axes:
+            self.assertEqual((a.invert, a.deadzone), (False, 0.0), a.source)
+
+    def test_button_events(self):
         self.assertEqual(map_event(self.layout, "left", EV_KEY, 0x120, 1), [(EV_KEY, 0x120, 1)])
         self.assertEqual(map_event(self.layout, "right", EV_KEY, 0x120, 1), [(EV_KEY, 0x2C0, 1)])
-        self.assertEqual(map_event(self.layout, "right", EV_KEY, 0x12F, 0), [(EV_KEY, 0x2CF, 0)])
         self.assertEqual(map_event(self.layout, "left", EV_ABS, 99, 5), [])
 
-    def test_swap_sides(self):
-        cfg = config.validate({"swap_sides": True})
-        m = config.stick_matches(cfg)
-        self.assertEqual(m["left"]["phys"], config.DEFAULT_STICKS["right"]["phys"])
-        self.assertEqual(m["right"]["phys"], config.DEFAULT_STICKS["left"]["phys"])
 
-    def test_invert_override(self):
-        cfg = config.validate({"axes": {"ABS_X": {"source": "left.x", "invert": True}}})
+class FormatTests(unittest.TestCase):
+    def test_axis_options(self):
+        cfg = cfg_from({"axes": {"left.x": {"to": "axis1", "invert": True}}, "hats": {}, "buttons": {}})
         layout = build_layout(cfg, CAPS)
         self.assertEqual(map_event(layout, "left", EV_ABS, 0, 0), [(EV_ABS, 0, 32767)])
-        self.assertEqual(len(layout.axes), 1)
+
+    def test_any_control_to_any_axis(self):
+        cfg = cfg_from({"axes": {"left.y": "axis6", "left.slider": "axis2"}, "hats": {}, "buttons": {}})
+        layout = build_layout(cfg, CAPS)
+        self.assertEqual(map_event(layout, "left", EV_ABS, 1, 0)[0][1], 5)
+        self.assertEqual(map_event(layout, "left", EV_ABS, 6, 0)[0][1], 1)
+
+    def test_gaps_are_filled_so_numbers_do_not_shift(self):
+        cfg = cfg_from({"axes": {"left.x": "axis1", "left.y": "axis4"},
+                        "hats": {"right.hat": "hat2"}, "buttons": {"left.btn.1": "button3"}})
+        layout = build_layout(cfg, CAPS)
+        self.assertEqual(layout.filler_axes(), [1, 2])
+        self.assertEqual([c[0] for c in layout.abs_codes()], [0, 1, 2, 3, 0x10, 0x11, 0x12, 0x13])
+        self.assertEqual(layout.key_codes(), [0x120, 0x121, 0x122])
+        text = describe_layout(layout)
+        self.assertIn("axis2", text)
+        self.assertIn("unused", text)
+        self.assertIn("axis4  <- left.y", text)
+
+    def test_swap_sides(self):
+        dev = dict(DEVICE, swap_sides=True)
+        m = config.stick_matches(cfg_from(shipped("config.yaml"), dev))
+        self.assertEqual(m["left"], DEVICE["sticks"]["right"])
+        self.assertEqual(m["right"], DEVICE["sticks"]["left"])
+
+    def test_null_button_is_unmapped(self):
+        cfg = cfg_from({"axes": {"left.x": "axis1"}, "hats": {}, "buttons": {"left.btn.1": None}})
+        self.assertEqual(cfg["buttons"], {})
 
 
 class ValidationTests(unittest.TestCase):
     def assertRejects(self, raw, text):
         with self.assertRaises(config.ConfigError) as cm:
-            config.validate(raw)
+            config.validate_profile(raw)
         self.assertIn(text, str(cm.exception))
 
-    def test_unknown_source(self):
-        self.assertRejects({"axes": {"ABS_X": {"source": "left.bogus"}}}, "axes.ABS_X.source")
+    def prof(self, **kw):
+        p = {"axes": {"left.x": "axis1"}, "hats": {}, "buttons": {}}
+        p.update(kw)
+        return p
 
-    def test_button_number_out_of_range(self):
-        self.assertRejects({"hats": {"ABS_HAT0": {"source": "left.hat"}}, "axes": {
-            "ABS_X": {"source": "left.x"}}, "buttons": {99: "left.btn.1"}}, "buttons.99")
+    def test_old_format_is_explained(self):
+        self.assertRejects(self.prof(axes={"ABS_X": {"source": "left.x"}}), "old format")
+        self.assertRejects(self.prof(buttons={1: "left.btn.1"}), "old format")
+
+    def test_unknown_control(self):
+        self.assertRejects(self.prof(axes={"left.bogus": "axis1"}), "axes.left.bogus")
 
     def test_wrong_kind(self):
-        self.assertRejects({"buttons": {1: "left.x"}}, "buttons.1")
-        self.assertRejects({"hats": {"ABS_HAT0": {"source": "left.x"}}}, "hats.ABS_HAT0")
+        self.assertRejects(self.prof(axes={"left.hat": "axis1"}), "cannot go in axes")
+        self.assertRejects(self.prof(hats={"left.x": "hat1"}), "cannot go in hats")
+        self.assertRejects(self.prof(buttons={"left.x": "button1"}), "cannot go in buttons")
+        self.assertRejects(self.prof(axes={"left.x": "button1"}), "expected axis1")
 
-    def test_bad_deadzone_and_keys(self):
-        self.assertRejects({"axes": {"ABS_X": {"source": "left.x", "deadzone": 1.5}}}, "axes.ABS_X.deadzone")
-        self.assertRejects({"bogus": 1}, "config.bogus")
-        self.assertRejects({"axes": {"ABS_FOO": {"source": "left.x"}}}, "axes.ABS_FOO")
+    def test_target_out_of_range(self):
+        self.assertRejects(self.prof(axes={"left.x": "axis12"}), "1..11")
+        self.assertRejects(self.prof(hats={"left.hat": "hat5"}), "1..4")
+        self.assertRejects(self.prof(buttons={"left.btn.1": "button57"}), "1..56")
+        self.assertRejects(self.prof(axes={"left.x": "axis0"}), "1..11")
 
+    def test_duplicate_target(self):
+        self.assertRejects(self.prof(axes={"left.x": "axis1", "right.x": "axis1"}), "axis1 is used by both")
+        self.assertRejects(self.prof(buttons={"left.btn.1": "button1", "right.hat.up": "button1"}),
+                           "button1 is used by both")
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_bad_options(self):
+        self.assertRejects(self.prof(axes={"left.x": {"to": "axis1", "deadzone": 1.5}}), "deadzone")
+        self.assertRejects(self.prof(axes={"left.x": {"invert": True}}), "missing 'to'")
+        self.assertRejects(self.prof(axes={"left.x": {"to": "axis1", "bogus": 1}}), "bogus")
+
+    def test_sections_required_and_device_keys_rejected(self):
+        self.assertRejects({"axes": {"left.x": "axis1"}}, "missing required keys: hats, buttons")
+        self.assertRejects(dict(self.prof(), grab=True), "belong in settings.yaml")
+        self.assertRejects({"axes": {}, "hats": {}, "buttons": {}}, "maps no axes")
+        self.assertRejects(dict(self.prof(), bogus=1), "profile.bogus")
 
 
 class HatButtonTests(unittest.TestCase):
     def setUp(self):
-        raw = {"hats": {"ABS_HAT0": "left.hat"},
-               "buttons": {1: "left.btn.1", 33: "right.hat.up", 34: "right.hat.right",
-                           35: "right.hat.down", 36: "right.hat.left", 56: "left.hat.up"}}
-        self.layout = build_layout(config.validate(raw), CAPS)
+        self.layout = build_layout(cfg_from({"axes": {}, "hats": {"left.hat": "hat1"}, "buttons": {
+            "left.btn.1": "button1", "right.hat.up": "button33", "right.hat.right": "button34",
+            "right.hat.down": "button35", "right.hat.left": "button36", "left.hat.up": "button56"}}), CAPS)
 
-    def test_layout(self):
-        self.assertEqual(len(self.layout.hats), 1)
-        self.assertEqual(self.layout.key_codes(), [0x120, 0x2D0, 0x2D1, 0x2D2, 0x2D3, 0x2E7])
+    def test_layout_fills_buttons_up_to_highest(self):
+        self.assertEqual(len(self.layout.key_codes()), 56)
         self.assertEqual([c[0] for c in self.layout.abs_codes() if c[0] >= 0x10], [0x10, 0x11])
 
     def test_events(self):
         self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x11, -1),
                          [(EV_KEY, 0x2D0, 1), (EV_KEY, 0x2D2, 0)])
-        self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x11, 0),
-                         [(EV_KEY, 0x2D0, 0), (EV_KEY, 0x2D2, 0)])
         self.assertEqual(map_event(self.layout, "right", EV_ABS, 0x10, 1),
                          [(EV_KEY, 0x2D1, 1), (EV_KEY, 0x2D3, 0)])
-        # Left hat feeds both the virtual hat and button 56.
         self.assertEqual(map_event(self.layout, "left", EV_ABS, 0x11, -1),
                          [(EV_ABS, 0x11, -1), (EV_KEY, 0x2E7, 1)])
 
-    def test_rejects_bad_sources(self):
-        for raw in ({"buttons": {33: "right.hat.middle"}}, {"buttons": {57: "right.hat.up"}},
-                    {"hats": {"ABS_HAT0": "left.hat.up"}}, {"axes": {"ABS_X": "left.hat.up"}}):
-            with self.assertRaises(config.ConfigError):
-                config.validate(raw)
+    def test_x4_profile(self):
+        layout = build_layout(cfg_from(shipped("x4.yaml")), CAPS)
+        self.assertEqual(len(layout.hats), 1)
+        self.assertEqual(len(layout.key_codes()), 36)
+
+
+if __name__ == "__main__":
+    unittest.main()

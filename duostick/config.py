@@ -1,52 +1,31 @@
-"""Load and validate the YAML config. Missing sections fall back to the defaults.
+"""Load and validate settings.yaml and the profiles.
 
-If the user supplies a whole section (``axes``, ``hats``, ``buttons``), it
-replaces the default section; unlisted virtual controls are then unmapped.
+There are no built-in defaults. settings.yaml must exist and set every key in
+SETTINGS_REQUIRED; a profile must contain the ``axes``, ``hats`` and ``buttons``
+sections (an empty section, ``{}``, maps nothing). Anything missing is a
+ConfigError naming the file and key.
+
+Within an axis entry, options that are left out mean "off": ``invert: false``,
+``deadzone: 0``, and ``centered`` follows the source (sliders uncentered, the rest centered).
 """
 
-import copy
 import logging
 import os
 import re
 import shutil
 
-from .mapping import (AXIS_TARGETS, HAT_TARGETS, VIRTUAL_BUTTON_COUNT, MappingError,
+from .mapping import (AXIS_COUNT, AXIS_NAMES, HAT_COUNT, VIRTUAL_BUTTON_COUNT, MappingError,
                       SIDES, build_layout, parse_source)
 
 log = logging.getLogger("duostick")
-DEFAULT_NAME = "Duostick Virtual Joystick"
-USER_CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                           "duostick", "config.yaml")
 
-# Which stick is physically left is a guess; use `duostick --identify` to check.
-DEFAULT_STICKS = {
-    "left": {"phys": "usb-0000:0e:00.3-4.4/", "uniq": None},
-    "right": {"phys": "usb-0000:0e:00.3-4.3/", "uniq": None},
-}
-
-
-def default_config():
-    axes = {
-        "ABS_X": {"source": "left.x"},
-        "ABS_Y": {"source": "left.y"},
-        "ABS_Z": {"source": "left.slider"},
-        "ABS_RZ": {"source": "left.twist", "deadzone": 0.05},
-        "ABS_RX": {"source": "right.x"},
-        "ABS_RY": {"source": "right.y"},
-        "ABS_THROTTLE": {"source": "right.slider"},
-        "ABS_RUDDER": {"source": "right.twist", "deadzone": 0.05},
-    }
-    buttons = {n: "left.btn.%d" % n for n in range(1, 17)}
-    buttons.update({n + 16: "right.btn.%d" % n for n in range(1, 17)})
-    return {
-        "device_name": DEFAULT_NAME,
-        "grab": True,
-        "swap_sides": False,
-        "sticks": copy.deepcopy(DEFAULT_STICKS),
-        "axes": axes,
-        "hats": {"ABS_HAT0": {"source": "left.hat"}, "ABS_HAT1": {"source": "right.hat"}},
-        "buttons": buttons,
-    }
+# Keys that describe the hardware and the virtual device; they live in settings.yaml.
+DEVICE_KEYS = ("device_name", "grab", "swap_sides", "sticks")
+# Keys a profile holds: one game's mapping.
+PROFILE_KEYS = ("axes", "hats", "buttons")
+SETTINGS_REQUIRED = ("default_profile", "startup_profile") + DEVICE_KEYS
+SETTINGS_KEYS = set(SETTINGS_REQUIRED)
+SETTINGS_NAME = "settings.yaml"
 
 
 class ConfigError(ValueError):
@@ -61,176 +40,176 @@ def _check_keys(d, allowed, where):
             raise ConfigError("%s.%s: unknown key (allowed: %s)" % (where, k, ", ".join(sorted(allowed))))
 
 
-def validate(raw):
-    """Merge ``raw`` over the defaults and return a normalized config dict."""
-    cfg = default_config()
-    raw = raw or {}
-    _check_keys(raw, set(cfg), "config")
+def _require(d, keys, where):
+    missing = [k for k in keys if k not in d]
+    if missing:
+        raise ConfigError("%s: missing required key%s: %s"
+                          % (where, "s" if len(missing) > 1 else "", ", ".join(missing)))
 
-    for key in ("device_name", "grab", "swap_sides"):
-        if key in raw:
-            cfg[key] = raw[key]
-    if not isinstance(cfg["device_name"], str) or not cfg["device_name"]:
+
+def validate_device(raw):
+    """Validate the device keys (from settings.yaml) and return them normalized."""
+    _require(raw, DEVICE_KEYS, "settings")
+    out = {}
+    if not isinstance(raw["device_name"], str) or not raw["device_name"]:
         raise ConfigError("device_name: must be a non-empty string")
+    out["device_name"] = raw["device_name"]
     for key in ("grab", "swap_sides"):
-        if not isinstance(cfg[key], bool):
+        if not isinstance(raw[key], bool):
             raise ConfigError("%s: must be true or false" % key)
-
-    if "sticks" in raw:
-        _check_keys(raw["sticks"], set(SIDES), "sticks")
-        for side, m in raw["sticks"].items():
-            _check_keys(m, {"phys", "uniq"}, "sticks.%s" % side)
-            cfg["sticks"][side] = {"phys": m.get("phys"), "uniq": m.get("uniq")}
+        out[key] = raw[key]
+    sticks = raw["sticks"]
+    _check_keys(sticks, set(SIDES), "sticks")
+    _require(sticks, SIDES, "sticks")
+    out["sticks"] = {}
     for side in SIDES:
-        m = cfg["sticks"][side]
-        if not m["phys"] and not m["uniq"]:
+        m = sticks[side]
+        _check_keys(m, {"phys", "uniq"}, "sticks.%s" % side)
+        if not m.get("phys") and not m.get("uniq"):
             raise ConfigError("sticks.%s: needs 'phys' or 'uniq'" % side)
+        out["sticks"][side] = {"phys": m.get("phys"), "uniq": m.get("uniq")}
+    return out
 
-    if "axes" in raw:
-        cfg["axes"] = {}
-        _check_keys(raw["axes"], set(AXIS_TARGETS), "axes")
-        for target, spec in raw["axes"].items():
-            where = "axes.%s" % target
-            if isinstance(spec, str):
-                spec = {"source": spec}
-            _check_keys(spec, {"source", "invert", "deadzone", "centered"}, where)
-            cfg["axes"][target] = spec
-    norm = {}
-    for target, spec in cfg["axes"].items():
-        where = "axes.%s" % target
-        if "source" not in spec:
-            raise ConfigError("%s: missing 'source'" % where)
+
+_TARGET_RE = re.compile(r"^(axis|hat|button)(\d+)$")
+_LIMITS = {"axis": AXIS_COUNT, "hat": HAT_COUNT, "button": VIRTUAL_BUTTON_COUNT}
+_OLD_FORMAT = re.compile(r"^(ABS_\w+|\d+)$")
+
+
+def _parse_target(value, kind, where):
+    """'axis3' -> 3 (for kind 'axis'); raises ConfigError."""
+    m = _TARGET_RE.match(value) if isinstance(value, str) else None
+    if not m or m.group(1) != kind:
+        raise ConfigError("%s: expected %s1..%s%d, got %r" % (where, kind, kind, _LIMITS[kind], value))
+    n = int(m.group(2))
+    if not 1 <= n <= _LIMITS[kind]:
+        raise ConfigError("%s: %s number must be 1..%d, got %r" % (where, kind, _LIMITS[kind], value))
+    return n
+
+
+def _parse_control(key, kinds, section):
+    """Validate a physical-control key such as 'left.twist' and return (side, kind, arg)."""
+    where = "%s.%s" % (section, key)
+    if isinstance(key, int) or (isinstance(key, str) and _OLD_FORMAT.match(key)):
+        raise ConfigError("%s: this is the old format (virtual target on the left). Write the physical "
+                          "control first, e.g.  left.x: axis1,  left.hat: hat1,  left.btn.1: button1" % where)
+    try:
+        side, kind, arg = parse_source(key, where)
+    except MappingError as e:
+        raise ConfigError(str(e))
+    if kind not in kinds:
+        raise ConfigError("%s: %r cannot go in %s" % (where, key, section))
+    return side, kind, arg
+
+
+def validate_profile(raw):
+    """Validate a profile and return the internal mapping:
+    {'axes': {ABS_name: spec}, 'hats': {ABS_HATn: {'source'}}, 'buttons': {number: source}}.
+
+    Profile format (physical control -> game control):
+        axes:    { left.x: axis1, left.twist: { to: axis3, invert: true, deadzone: 0.05 } }
+        hats:    { left.hat: hat1 }
+        buttons: { left.btn.1: button1, right.hat.up: button33 }"""
+    if not isinstance(raw, dict):
+        raise ConfigError("expected a mapping with the sections: %s" % ", ".join(PROFILE_KEYS))
+    stray = [k for k in raw if k in DEVICE_KEYS]
+    if stray:
+        raise ConfigError("%s belong in %s, not in a profile" % (", ".join(stray), SETTINGS_NAME))
+    _check_keys(raw, set(PROFILE_KEYS), "profile")
+    _require(raw, PROFILE_KEYS, "profile")
+    out = {"axes": {}, "hats": {}, "buttons": {}}
+    claimed = {}
+
+    def claim(target, control):
+        if target in claimed:
+            raise ConfigError("%s is used by both %s and %s" % (target, claimed[target], control))
+        claimed[target] = control
+
+    axes = raw["axes"] if raw["axes"] is not None else {}
+    if not isinstance(axes, dict):
+        raise ConfigError("axes: expected a mapping")
+    for key, spec in axes.items():
+        _parse_control(key, ("axis",), "axes")
+        where = "axes.%s" % key
+        if not isinstance(spec, dict):
+            spec = {"to": spec}
+        _check_keys(spec, {"to", "invert", "deadzone", "centered"}, where)
+        if "to" not in spec:
+            raise ConfigError("%s: missing 'to' (e.g. { to: axis1, invert: true })" % where)
+        n = _parse_target(spec["to"], "axis", where + (".to" if len(spec) > 1 else ""))
+        claim("axis%d" % n, key)
         dz = spec.get("deadzone", 0.0)
         if isinstance(dz, bool) or not isinstance(dz, (int, float)) or not 0.0 <= dz < 1.0:
             raise ConfigError("%s.deadzone: must be a number >= 0 and < 1" % where)
         for opt in ("invert", "centered"):
             if spec.get(opt) is not None and not isinstance(spec[opt], bool):
                 raise ConfigError("%s.%s: must be true or false" % (where, opt))
-        norm[target] = {"source": spec["source"], "invert": bool(spec.get("invert", False)),
-                        "deadzone": float(dz), "centered": spec.get("centered")}
-    cfg["axes"] = norm
+        out["axes"][AXIS_NAMES[n - 1]] = {"source": key, "invert": bool(spec.get("invert", False)),
+                                          "deadzone": float(dz), "centered": spec.get("centered")}
 
-    if "hats" in raw:
-        _check_keys(raw["hats"], set(HAT_TARGETS), "hats")
-        cfg["hats"] = {}
-        for target, spec in raw["hats"].items():
-            where = "hats.%s" % target
-            if isinstance(spec, str):
-                spec = {"source": spec}
-            _check_keys(spec, {"source"}, where)
-            cfg["hats"][target] = spec
-    for target, spec in cfg["hats"].items():
-        if "source" not in spec:
-            raise ConfigError("hats.%s: missing 'source'" % target)
+    hats = raw["hats"] if raw["hats"] is not None else {}
+    if not isinstance(hats, dict):
+        raise ConfigError("hats: expected a mapping")
+    for key, value in hats.items():
+        _parse_control(key, ("hat",), "hats")
+        n = _parse_target(value, "hat", "hats.%s" % key)
+        claim("hat%d" % n, key)
+        out["hats"]["ABS_HAT%d" % (n - 1)] = {"source": key}
 
-    if "buttons" in raw:
-        if not isinstance(raw["buttons"], dict):
-            raise ConfigError("buttons: expected a mapping")
-        cfg["buttons"] = {}
-        for k, v in raw["buttons"].items():
-            try:
-                n = int(k)
-            except (TypeError, ValueError):
-                raise ConfigError("buttons.%s: key must be a virtual button number 1..%d"
-                                  % (k, VIRTUAL_BUTTON_COUNT))
-            if not 1 <= n <= VIRTUAL_BUTTON_COUNT:
-                raise ConfigError("buttons.%s: virtual button must be 1..%d" % (k, VIRTUAL_BUTTON_COUNT))
-            cfg["buttons"][n] = v
+    buttons = raw["buttons"] if raw["buttons"] is not None else {}
+    if not isinstance(buttons, dict):
+        raise ConfigError("buttons: expected a mapping")
+    for key, value in buttons.items():
+        _parse_control(key, ("button", "hatdir"), "buttons")
+        if value is None:
+            continue  # explicitly unmapped
+        n = _parse_target(value, "button", "buttons.%s" % key)
+        claim("button%d" % n, key)
+        out["buttons"][n] = key
 
+    if not (out["axes"] or out["hats"] or out["buttons"]):
+        raise ConfigError("profile maps no axes, hats or buttons")
+    return out
+
+
+def validate(device, profile):
+    """Combine validated device settings and a validated profile; check sources and duplicates."""
+    cfg = dict(device)
+    cfg.update(profile)
     try:
-        build_layout(cfg)  # validates sources and duplicate targets
+        build_layout(cfg)
     except MappingError as e:
         raise ConfigError(str(e))
     return cfg
 
 
-# Keys that describe the hardware and the virtual device rather than a game's mapping.
-# They live in settings.yaml and apply to every profile.
-DEVICE_KEYS = ("device_name", "grab", "swap_sides", "sticks")
-_warned = set()
-
-
-def _warn_once(msg):
-    if msg not in _warned:
-        _warned.add(msg)
-        log.warning("%s", msg)
+def _read_yaml(path, what):
+    import yaml
+    if not os.path.isfile(path):
+        raise ConfigError("%s not found: %s" % (what, path))
+    try:
+        with open(path) as f:
+            return yaml.safe_load(f)
+    except yaml.YAMLError as e:
+        raise ConfigError("%s: invalid YAML: %s" % (path, e))
 
 
 def load(path=None):
-    """Load the profile at ``path`` combined with the device settings from settings.yaml.
-    With no path, load the startup profile (see ``resolve_startup``); built-in defaults if none exists.
-
-    Device keys (``DEVICE_KEYS``) come from settings.yaml. A profile that still contains them
-    (written before they moved) is used for any key settings.yaml does not set, with a warning."""
-    import yaml
+    """Load the profile at ``path`` (the startup profile if None) with the device settings
+    from settings.yaml. Raises ConfigError if either file is missing or invalid."""
     device = load_device_settings()
     if path is None:
         path, _ = resolve_startup()
-        if path is None:
-            return validate(dict(device))
-    if not os.path.exists(path):
-        raise ConfigError("config file not found: %s" % path)
+    raw = _read_yaml(path, "profile")
     try:
-        with open(path) as f:
-            raw = yaml.safe_load(f)
-    except yaml.YAMLError as e:
-        raise ConfigError("%s: invalid YAML: %s" % (path, e))
-    if isinstance(raw, dict):
-        raw = dict(raw)
-        overridden = [k for k in DEVICE_KEYS if k in raw and k in device]
-        legacy = [k for k in DEVICE_KEYS if k in raw and k not in device]
-        if overridden:
-            _warn_once("%s: ignoring %s; these are set in %s"
-                       % (path, ", ".join(overridden), settings_path()))
-            for k in overridden:
-                del raw[k]
-        if legacy:
-            _warn_once("%s: move %s to %s (shared by all profiles); using the profile's value for now"
-                       % (path, ", ".join(legacy), settings_path()))
-        raw.update(device)
-    elif raw is None:
-        raw = dict(device)
-    try:
-        return validate(raw)
+        profile = validate_profile(raw)
+        return validate(device, profile)
     except ConfigError as e:
         raise ConfigError("%s: %s" % (path, e))
-# ---- profiles, settings and active-profile state -------------------------------------------
+
+
+# ---- settings and active-profile state -----------------------------------------------------
 # Environment variables are read at call time so tests can point them at temp dirs.
-SETTINGS_NAME = "settings.yaml"
-DEFAULT_PROFILE = "config.yaml"
-DEFAULT_SETTINGS_TEXT = """# Duostick settings. Shared by every profile; profiles only hold axes, hats and buttons.
-
-# ---- Which profile the service loads at startup -------------------------------------------
-# The profile file to use. A bare file name is looked up in this directory; a path with / is used as is.
-default_profile: config.yaml
-
-# How a new login session (or reboot) picks its profile:
-#   default: always load default_profile above.
-#   last:    load the profile last chosen with `duostick --config NAME`; falls back to
-#            default_profile if you never chose one or that file is gone or invalid.
-# Either way, a profile chosen with --config stays active for the rest of the login session.
-startup_profile: default
-
-# ---- Virtual device and physical sticks ---------------------------------------------------
-# Games store bindings per device name; keep it stable.
-device_name: "Duostick Virtual Joystick"
-
-# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
-# only see the merged device. Set false when debugging.
-grab: true
-
-# true = exchange the left and right assignments below.
-swap_sides: false
-
-# Which USB port is "left" and which is "right". Both sticks report the same name
-# and no serial number, so they are told apart by USB port path (evdev "phys").
-# `duostick --identify` shows a stick's port and can set the sides; `duostick --swap-sides`
-# exchanges them. The value is matched as a substring. Moving a stick to another port changes it.
-sticks:
-  left:  { phys: "usb-0000:0e:00.3-4.4/" }
-  right: { phys: "usb-0000:0e:00.3-4.3/" }
-"""
-SETTINGS_KEYS = {"default_profile", "startup_profile"} | set(DEVICE_KEYS)
 def config_dir():
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "duostick")
 def settings_path():
@@ -249,60 +228,36 @@ def write_atomic(path, text):
         f.write(text)
     os.replace(tmp, path)
 def _read_settings_raw():
-    """Parsed settings.yaml as a dict ({} if missing). Raises ConfigError on bad YAML or unknown keys."""
-    import yaml
+    """Parsed settings.yaml. Raises ConfigError if missing, invalid YAML, unknown or missing keys."""
     path = settings_path()
-    if not os.path.exists(path):
-        return {}
+    raw = _read_yaml(path, SETTINGS_NAME)
     try:
-        with open(path) as f:
-            raw = yaml.safe_load(f)
-    except yaml.YAMLError as e:
-        raise ConfigError("%s: invalid YAML: %s" % (path, e))
-    raw = raw or {}
-    try:
+        if raw is None:
+            raw = {}
         _check_keys(raw, SETTINGS_KEYS, "settings")
+        _require(raw, SETTINGS_REQUIRED, "settings")
     except ConfigError as e:
         raise ConfigError("%s: %s" % (path, e))
     return raw
 def load_device_settings():
-    """The device keys (``DEVICE_KEYS``) that settings.yaml sets, validated. Missing keys are left out."""
+    """The validated device settings (``DEVICE_KEYS``) from settings.yaml."""
     raw = _read_settings_raw()
-    device = {k: raw[k] for k in DEVICE_KEYS if k in raw}
     try:
-        validate(dict(device))
+        return validate_device(raw)
     except ConfigError as e:
         raise ConfigError("%s: %s" % (settings_path(), e))
-    return device
-def settings_has_sticks():
-    try:
-        return "sticks" in _read_settings_raw()
-    except ConfigError:
-        return False
 def load_settings():
-    """Return {'default_profile': str, 'startup_profile': 'default'|'last'}; defaults if the file is missing."""
-    out = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
+    """Return {'default_profile': str, 'startup_profile': 'default'|'last'} from settings.yaml."""
     path = settings_path()
     raw = _read_settings_raw()
     try:
-        if "default_profile" in raw:
-            if not isinstance(raw["default_profile"], str) or not raw["default_profile"].strip():
-                raise ConfigError("default_profile: must be a non-empty file name")
-            out["default_profile"] = raw["default_profile"].strip()
-        if "startup_profile" in raw:
-            if raw["startup_profile"] not in ("default", "last"):
-                raise ConfigError("startup_profile: must be 'default' or 'last'")
-            out["startup_profile"] = raw["startup_profile"]
+        if not isinstance(raw["default_profile"], str) or not raw["default_profile"].strip():
+            raise ConfigError("default_profile: must be a non-empty file name")
+        if raw["startup_profile"] not in ("default", "last"):
+            raise ConfigError("startup_profile: must be 'default' or 'last'")
     except ConfigError as e:
         raise ConfigError("%s: %s" % (path, e))
-    return out
-def ensure_settings():
-    """Create settings.yaml with the defaults if missing. Never overwrites. Returns True if created."""
-    path = settings_path()
-    if os.path.exists(path):
-        return False
-    write_atomic(path, DEFAULT_SETTINGS_TEXT)
-    return True
+    return {"default_profile": raw["default_profile"].strip(), "startup_profile": raw["startup_profile"]}
 def list_profiles():
     """Sorted profile file names (*.yaml, *.yml) in the config dir, excluding settings.yaml."""
     d = config_dir()
@@ -357,51 +312,51 @@ def _read_path(file):
     return line or None
 def read_active_state():
     return _read_path(state_file())
+def default_profile_path():
+    name = load_settings()["default_profile"]
+    return os.path.abspath(os.path.expanduser(name)) if ("/" in name or name.startswith("~")) \
+        else os.path.join(config_dir(), name)
 def resolve_startup(check=True):
-    """Pick the profile to run: (path or None, reason). Order: session file written by --config,
-    state file when startup_profile is 'last', settings default_profile, then built-in defaults (None).
-    With ``check`` a candidate must load and validate; a bad one is skipped with a warning, so the
-    service never fails to start because of a profile. Without it, only existence is tested."""
+    """Pick the profile to run: (path, reason). Order: the session file written by --config,
+    the state file when startup_profile is 'last', then default_profile from settings.yaml.
+
+    A session or last-active profile that is missing or invalid is skipped with a warning (it was
+    chosen earlier and may have been edited since). The default profile is not skipped: if it is
+    missing or invalid this raises ConfigError. With ``check`` a candidate must load and validate;
+    without it, only existence is tested."""
     def usable(path, what):
         if not path:
             return False
         try:
             if check:
-                load(path)
+                validate(load_device_settings(), validate_profile(_read_yaml(path, "profile")))
             elif not os.path.isfile(path):
                 return False
             return True
         except ConfigError as e:
-            log.warning("ignoring %s: %s", what, e)
+            log.warning("ignoring %s %s: %s", what, path, e)
             return False
+    settings = load_settings()
     path = _read_path(session_file())
     if usable(path, "session profile"):
         return path, "--config in this session"
-    try:
-        settings = load_settings()
-    except ConfigError as e:
-        log.warning("ignoring settings: %s", e)
-        settings = {"default_profile": DEFAULT_PROFILE, "startup_profile": "default"}
     if settings["startup_profile"] == "last":
         path = read_active_state()
         if usable(path, "last active profile"):
             return path, "last active profile (startup_profile: last)"
-    name = settings["default_profile"]
-    path = os.path.abspath(os.path.expanduser(name)) if ("/" in name or name.startswith("~")) \
-        else os.path.join(config_dir(), name)
-    if usable(path, "default profile"):
-        return path, "default_profile in settings.yaml"
-    return None, "built-in defaults (no usable profile file)"
+    path = default_profile_path()
+    if check:
+        try:
+            validate(load_device_settings(), validate_profile(_read_yaml(path, "default profile")))
+        except ConfigError as e:
+            msg = str(e)
+            raise ConfigError(msg if msg.startswith(path) or path in msg else "%s: %s" % (path, msg))
+    elif not os.path.isfile(path):
+        raise ConfigError("default profile not found: %s (default_profile in %s)" % (path, settings_path()))
+    return path, "default_profile in settings.yaml"
 def active_path():
-    """Path of the active profile file, or None if only built-in defaults apply."""
+    """Path of the active profile file. Raises ConfigError if there is none."""
     return resolve_startup(check=False)[0]
-def default_profile_path():
-    try:
-        name = load_settings()["default_profile"]
-    except ConfigError:
-        name = DEFAULT_PROFILE
-    return os.path.abspath(os.path.expanduser(name)) if ("/" in name or name.startswith("~")) \
-        else os.path.join(config_dir(), name)
 def stick_matches(cfg):
     """Return {'left': match, 'right': match}, honoring swap_sides."""
     s = cfg["sticks"]

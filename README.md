@@ -98,16 +98,16 @@ In the game, with the launch option from step 2 below, all axes and buttons of t
 
 X4 turns every hat of a joystick into the same D-pad inputs (`INPUT_XBUTTON_DPAD_UP` and so on, found in X4's executable). It drops the hat number, so the left and right hats trigger the same bindings. Elite Dangerous keeps them apart.
 
-Fix: map the right hat to four buttons. A button source can be a hat direction, `<left|right>.hat.<up|down|left|right>`; the button is pressed while the hat points that way (a diagonal presses two). In `~/.config/duostick/config.yaml`, delete the `ABS_HAT1` line under `hats:` and add under `buttons:`:
+Fix: map the right hat to four buttons. A hat direction (`right.hat.up`, `.down`, `.left`, `.right`) can be used as a button; it is pressed while the hat points that way (a diagonal presses two). In the profile, delete the `right.hat:` line under `hats:` and add under `buttons:`:
 
 ```yaml
-  33: right.hat.up
-  34: right.hat.right
-  35: right.hat.down
-  36: right.hat.left
+  right.hat.up:    button33
+  right.hat.right: button34
+  right.hat.down:  button35
+  right.hat.left:  button36
 ```
 
-Or use the ready-made profile: `cp config/x4.yaml ~/.config/duostick/x4.yaml` then `duostick --config x4` and restart X4. The virtual device then has 1 hat (left stick, X4's D-pad) and 36 buttons; bind the right hat in X4 as joystick buttons 33-36. Games number buttons in order of the buttons present, so these are 33-36 only while buttons 1-32 are all mapped. X4 accepts up to 64 buttons per joystick; Duostick allows virtual buttons 1-56.
+Or use the ready-made profile `config/x4.yaml` with `duostick --config x4`, then restart X4. The virtual device then has 1 hat (left stick, X4's D-pad) and 36 buttons; bind the right hat in X4 as joystick buttons 33-36. X4 accepts up to 64 buttons per joystick; Duostick allows buttons 1-56.
 
 This is off by default because it changes the device for every game. In Elite Dangerous the right hat then shows up as buttons 33-36 instead of the second hat, so existing right-hat bindings need to be rebound to those buttons once. After that the same config works for both games. If you prefer separate layouts, keep one profile per game (`x4.yaml` with the change above, `config.yaml` or `elite.yaml` with the original) and switch with `duostick --config x4` / `duostick --config config` before starting a game (see Profiles).
 
@@ -115,7 +115,7 @@ Tested inside the sniper container with X4's libSDL3 using fake sticks: the virt
 
 ### Axis names
 
-X4 has eight joystick axis names: X, Y, Z, RX, RY, RZ, SLIDER1, SLIDER2. With the default layout they should correspond to left X, left Y, left slider, right X, right Y, left twist, right slider, right twist (SDL numbers the axes in that order; X4's naming of the last two is inferred, not tested).
+X4 names its joystick axes X, Y, Z, RX, RY, RZ, SLIDER1, SLIDER2, which are simply game axes 1-8 in order (X4's naming of the last two is inferred, not tested). `duostick --dry-run` lists which physical control is on each game axis.
 
 The steps above assume an X11 session (Ubuntu's default "Ubuntu on Xorg" or a GNOME X11 login). Under Wayland, X4's start script (`testandlaunch`) unsets `SDL_GAMECONTROLLER_IGNORE_DEVICES` unless SDL is told to use X11, and SDL 3.2 has a reported bug on Wayland where devices are listed but send no input ([libsdl-org/SDL#15227](https://github.com/libsdl-org/SDL/issues/15227)). On Wayland use:
 
@@ -159,9 +159,9 @@ duostick --status             # active profile, how it was chosen, settings, ser
 - `--swap-sides` and `--identify` edit the stick ports in `settings.yaml` (shared by all profiles) and restart the service. Only for an old `settings.yaml` without a `sticks:` section do they edit the active profile instead.
 
 ### settings.yaml
-`~/.config/duostick/settings.yaml` holds everything that is the same for every game: which profile loads at startup (`default_profile`, `startup_profile`) and the device settings `device_name`, `grab`, `swap_sides` and `sticks`. Profiles hold only `axes`, `hats` and `buttons`. A profile written before this change may still contain the device keys; they are used only if `settings.yaml` does not set them, and the service log warns which file to clean up.
+`~/.config/duostick/settings.yaml` holds everything that is the same for every game: which profile loads at startup (`default_profile`, `startup_profile`) and the device settings `device_name`, `grab`, `swap_sides` and `sticks`. Every key is required. Profiles hold only `axes`, `hats` and `buttons`; a device key in a profile is an error.
 
-`~/.config/duostick/settings.yaml` is created on first run (and by `install.sh`) if missing, and never overwritten:
+`install.sh` installs it from `config/settings.yaml` if missing and never overwrites it. Duostick never creates it; if it is missing, every command reports an error. The startup keys:
 ```yaml
 default_profile: config.yaml   # used when the service starts; bare name = in ~/.config/duostick/, or a path
 startup_profile: default       # default | last
@@ -173,12 +173,33 @@ The service (login, crash restart, stick plug-in) picks the first of these that 
 1. The profile chosen with `--config` earlier in this login session (kept in `$XDG_RUNTIME_DIR/duostick/session-profile`, which the system clears at logout). So a crash restart or `systemctl --user restart duostick` keeps your game profile.
 2. With `startup_profile: last` only: the last profile chosen with `--config`, recorded in `$XDG_STATE_HOME/duostick/active` (default `~/.local/state/duostick/active`). It survives logout and reboot.
 3. `default_profile` from `settings.yaml` (initially `config.yaml`).
-4. Built-in defaults. A missing or broken profile is skipped with a warning in the journal, so the service never fails to start because of one.
+If the session or last-active profile is missing or invalid, it is skipped with a warning in the journal and `default_profile` is used. If `settings.yaml` or the default profile is missing or invalid, Duostick stops with an error naming the file and key; there are no built-in defaults.
 
 With the default `startup_profile: default`, every new login starts with `config.yaml` even if you ended the last session with the X4 profile. Set `startup_profile: last` to keep the last one.
 
 ## Changing the mapping
-Edit the profile (`~/.config/duostick/config.yaml`, commented example: `config/config.yaml`), then `duostick --config config` (or `systemctl --user restart duostick` for the active one). You can reassign any physical control to any virtual one, invert an axis (`invert: true`), set a centre deadzone (`deadzone: 0.05`), leave a control unmapped (delete it, or `null` for buttons), and swap sides. Listing an `axes`, `hats` or `buttons` section replaces that whole default section. Errors name the offending key. Check with `duostick --config NAME --dry-run`.
+A profile maps each physical control (left of the colon) to the game control it appears as (right of the colon). The game numbers are what the game's binding screen shows: `axis2` is "Axis 2", `button5` is "Button 5". They say nothing about what the axis does; you choose that in the game.
+
+```yaml
+axes:
+  left.x:       axis1
+  left.y:       axis2
+  left.twist:   { to: axis3, invert: true, deadzone: 0.05 }
+  left.slider:  axis4
+hats:
+  left.hat:     hat1
+buttons:
+  left.btn.1:   button1
+  right.hat.up: button33      # a hat direction as a button
+```
+
+- Physical controls, per stick (`left.` / `right.`): `x` (left/right), `y` (forward/back), `twist`, `slider`, `hat`, `btn.1` .. `btn.16`, and `hat.up` / `hat.down` / `hat.left` / `hat.right` as buttons.
+- Game controls: `axis1`..`axis11`, `hat1`..`hat4`, `button1`..`button56`. Each can be used once; using one twice is an error naming both controls.
+- Axis options: `invert` and `deadzone` (fraction of travel around the centre) are off unless set; `centered` defaults to false for sliders and true otherwise.
+- A control that is not listed is not sent to the game. All three sections are required; an empty one is `{}`.
+- Numbers never shift: if you use `axis1`, `axis2` and `axis5`, axes 3 and 4 still exist on the device (they stay centred), so `axis5` is Axis 5 in the game. The same holds for hats and buttons.
+
+Check a profile with `duostick --config NAME --dry-run`: it lists every game axis, hat and button and the physical control on it. Errors name the file and key.
 ## Command line
 `install.sh` installs a `duostick` launcher in `~/.local/bin` (no sudo; an existing file that it did not write is left alone). Without the installer, use `PYTHONPATH=~/.local/share/duostick python3 -m duostick ...` or run from the project directory.
 ```

@@ -85,15 +85,6 @@ def _restart_if_running():
             print("WARNING: could not restart; run: systemctl --user restart duostick")
     else:
         print("duostick service is not running; the change applies next time it starts.")
-def _config_path(path):
-    """File to edit: ``path`` if given, else the active profile, else the user's config.yaml."""
-    path = path or config.active_path() or os.path.join(config.config_dir(), config.DEFAULT_PROFILE)
-    if not os.path.exists(path):
-        sys.exit("No config file at %s to edit. Run ./install.sh or copy config/config.yaml there." % path)
-    return path
-def _is_active(path):
-    active = config.active_path()
-    return bool(active) and os.path.abspath(path) == os.path.abspath(active)
 def cmd_profiles():
     active, default = config.active_path(), config.default_profile_path()
     print("Profiles in %s:" % config.config_dir())
@@ -113,7 +104,7 @@ def cmd_profiles():
     print("* = active. Switch with: duostick --config NAME")
 def cmd_status():
     path, why = config.resolve_startup()
-    print("Active profile : %s" % (path or "(built-in defaults)"))
+    print("Active profile : %s" % path)
     print("Chosen by      : %s" % why)
     try:
         st = config.load_settings()
@@ -139,15 +130,13 @@ def cmd_activate(path):
     _restart_if_running()
 def _print_sides(label, sides):
     print("%s: left = %s, right = %s" % (label, sides["left"], sides["right"]))
-def _sticks_file(path):
-    """(file holding the stick ports, applies_to_all_profiles). settings.yaml when it has a
-    ``sticks:`` section; otherwise the profile (files written before the ports moved)."""
-    if config.settings_has_sticks():
-        return config.settings_path(), True
-    return _config_path(path), False
-def cmd_swap_sides(path):
-    path, shared = _sticks_file(path)
-    restart = shared or _is_active(path)
+def _sticks_file():
+    """settings.yaml, which holds the stick ports for every profile (validated first)."""
+    config.load_device_settings()
+    return config.settings_path()
+def cmd_swap_sides():
+    path = _sticks_file()
+    restart = True
     try:
         old, new = config.rewrite_file(path, config.swap_stick_text)
         before, after = config.sticks_summary(old), config.sticks_summary(new)
@@ -158,8 +147,6 @@ def cmd_swap_sides(path):
     print("Config updated: %s (backup: %s.bak)" % (path, path))
     if restart:
         _restart_if_running()
-    else:
-        print("This is not the active profile, so the service was not restarted.")
 def _assign(path, port_by_side):
     """Write ``port_by_side`` ({'left': phys, 'right': phys}) into the config."""
     values = {s: '{ phys: "%s" }' % p for s, p in port_by_side.items()}
@@ -253,7 +240,7 @@ def _identify(cfg, evdev, timeout, path=None):
         return
     side = "left" if ans.startswith("l") else "right"
     other = "right" if side == "left" else "left"
-    _assign(_sticks_file(path)[0], {side: phys, other: others[0]})
+    _assign(_sticks_file(), {side: phys, other: others[0]})
 
 
 def main(argv=None):
@@ -278,9 +265,12 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(levelname)s %(message)s")
     try:
-        config.ensure_settings()
-    except OSError as e:
-        logging.warning("cannot create settings file: %s", e)
+        _dispatch(args)
+    except config.ConfigError as e:
+        sys.exit("config error: %s" % e)
+
+
+def _dispatch(args):
     if args.profiles:
         cmd_profiles()
         return
@@ -294,7 +284,7 @@ def main(argv=None):
         except config.ConfigError as e:
             sys.exit("config error: %s" % e)
     if args.swap_sides:
-        cmd_swap_sides(path)
+        cmd_swap_sides()
         return
     other = (args.list_devices or args.dry_run or args.identify or args.foreground or args.no_grab)
     if path and not other and config.in_config_dir(path):

@@ -1,22 +1,19 @@
-# Duostick settings. Shared by every profile; profiles only hold axes, hats and buttons.
+# Duostick setting
 
-# ---- Which profile the service loads at startup -------------------------------------------
-# The profile file to use. A bare file name is looked up in this directory; a path with / is used as is.
+# The profile file to use when no other profile is available. A bare file name is looked up
+# in this directory; a path with / is used as is.
 default_profile: config.yaml
 
-# How a new login session (or reboot) picks its profile:
+# Which profile to use when reloading.
 #   default: always load default_profile above.
-#   last:    load the profile last chosen with `duostick --config NAME`; falls back to
-#            default_profile if you never chose one or that file is gone or invalid.
-# Either way, a profile chosen with --config stays active for the rest of the login session.
+#   last:    The profile last chosen with `duostick --config NAME` (falls back to default)
 startup_profile: default
 
-# ---- Virtual device and physical sticks ---------------------------------------------------
-# Games store bindings per device name; keep it stable.
+# The name of the virtual device. Games store bindings per device name; keep it stable.
 device_name: "Duostick Virtual Joystick"
 
-# true = take exclusive control of the two physical sticks (EVIOCGRAB) so games
-# only see the merged device. Set false when debugging.
+# true = take exclusive control of the two physical sticks so games only see the merged
+# device. Set false when debugging.
 grab: true
 
 # true = exchange the left and right assignments below.

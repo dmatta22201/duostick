@@ -1,64 +1,63 @@
-# Duostick profile for X4: Foundations. Copy to ~/.config/duostick/x4.yaml, then: duostick --config x4
-# Same as the default mapping, except the right hat is buttons 33-36 (X4 treats all hats as one D-pad).
+# X4: Foundations. X4 treats every hat as the same D-pad, so the right hat is buttons 33-36.
 
-# device_name, grab, swap_sides and the stick ports are in settings.yaml (shared by all profiles).
+# Each line maps a physical control (left side) to the game control it appears as (right side).
+# Game numbers are what the game's binding screen shows: axis1 is "Axis 1", button5 is "Button 5".
+# Unused numbers below the highest one still exist on the device (idle), so numbering never shifts.
+#
+# Physical controls, per stick (left. / right.):
+#   x = left/right, y = forward/back, twist, slider, hat, btn.1 .. btn.16,
+#   hat.up / hat.down / hat.left / hat.right (a hat direction used as a button)
+# Axis options: { to: axis3, invert: true, deadzone: 0.05, centered: false }
+#   invert/deadzone default off; centered defaults to false for sliders, true otherwise.
+# A control that is not listed is not sent to the game.
 
-# Virtual axis -> physical source. Sources: <left|right>.<x|y|twist|slider>
-# Options: invert (bool), deadzone (0..1, fraction of travel around centre),
-# centered (bool; default true except for sliders; deadzone only applies when centered).
-# Listing this section replaces the defaults; omitted virtual axes are unmapped.
 axes:
-  ABS_X:        { source: left.x }
-  ABS_Y:        { source: left.y }
-  ABS_Z:        { source: left.slider }
-  ABS_RZ:       { source: left.twist, deadzone: 0.05 }
-  ABS_RX:       { source: right.x }
-  ABS_RY:       { source: right.y }
-  ABS_THROTTLE: { source: right.slider }
-  ABS_RUDDER:   { source: right.twist, deadzone: 0.05 }
+  left.x:       axis1
+  left.y:       axis2
+  left.twist:   { to: axis6, deadzone: 0.05 }
+  left.slider:  axis3
+  right.x:      axis4
+  right.y:      axis5
+  right.twist:  { to: axis8, deadzone: 0.05 }
+  right.slider: axis7
 
-# Virtual hat (ABS_HAT0..ABS_HAT3) -> <left|right>.hat. Only the left hat stays a hat.
 hats:
-  ABS_HAT0: { source: left.hat }
-# Virtual button number (1..56, as numbered in games) -> <left|right>.btn.<1..16>
-# or a hat direction <left|right>.hat.<up|down|left|right> (pressed while the hat
-# points that way; diagonals press two). Use "null" (or delete the line) to leave
-# a button unmapped. Only listed buttons exist on the virtual device.
+  left.hat: hat1
+
 buttons:
-  1: left.btn.1
-  2: left.btn.2
-  3: left.btn.3
-  4: left.btn.4
-  5: left.btn.5
-  6: left.btn.6
-  7: left.btn.7
-  8: left.btn.8
-  9: left.btn.9
-  10: left.btn.10
-  11: left.btn.11
-  12: left.btn.12
-  13: left.btn.13
-  14: left.btn.14
-  15: left.btn.15
-  16: left.btn.16
-  17: right.btn.1
-  18: right.btn.2
-  19: right.btn.3
-  20: right.btn.4
-  21: right.btn.5
-  22: right.btn.6
-  23: right.btn.7
-  24: right.btn.8
-  25: right.btn.9
-  26: right.btn.10
-  27: right.btn.11
-  28: right.btn.12
-  29: right.btn.13
-  30: right.btn.14
-  31: right.btn.15
-  32: right.btn.16
-  # Right hat as buttons (X4 binds them as joystick buttons 33-36)
-  33: right.hat.up
-  34: right.hat.right
-  35: right.hat.down
-  36: right.hat.left
+  left.btn.1:      button1
+  left.btn.2:      button2
+  left.btn.3:      button3
+  left.btn.4:      button4
+  left.btn.5:      button5
+  left.btn.6:      button6
+  left.btn.7:      button7
+  left.btn.8:      button8
+  left.btn.9:      button9
+  left.btn.10:     button10
+  left.btn.11:     button11
+  left.btn.12:     button12
+  left.btn.13:     button13
+  left.btn.14:     button14
+  left.btn.15:     button15
+  left.btn.16:     button16
+  right.btn.1:     button17
+  right.btn.2:     button18
+  right.btn.3:     button19
+  right.btn.4:     button20
+  right.btn.5:     button21
+  right.btn.6:     button22
+  right.btn.7:     button23
+  right.btn.8:     button24
+  right.btn.9:     button25
+  right.btn.10:    button26
+  right.btn.11:    button27
+  right.btn.12:    button28
+  right.btn.13:    button29
+  right.btn.14:    button30
+  right.btn.15:    button31
+  right.btn.16:    button32
+  right.hat.up:    button33
+  right.hat.right: button34
+  right.hat.down:  button35
+  right.hat.left:  button36
